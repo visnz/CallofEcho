@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}设置 · 声海回廊{% endblock %}
+{% block content %}
+<div style="max-width:900px;margin:auto">
+  <div class="panel">
+    <h2>全局设置</h2>
+    <table>
+      <tr><th style="width:140px">运行监控</th><td><a href="/monitor">实时状态、存储、请求日志 →</a></td></tr>
+      <tr><th>声优图谱对接</th><td><a href="/settings/integration">连通性与口令状态 →</a></td></tr>
+      <tr><th>图谱导入</th><td><a href="/import/seiyuu">浏览图谱角色并导入快照 →</a> <span class="muted">（次要入口）</span></td></tr>
+      <tr><th>备份</th><td class="muted">CLI：backup export / verify / restore，见 README</td></tr>
+      <tr><th>版本</th><td class="muted">应用 {{ version }}</td></tr>
+    </table>
+  </div>
+</div>
+{% endblock %}

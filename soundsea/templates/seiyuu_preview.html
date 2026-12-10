@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}图谱角色预览 · 声海回廊{% endblock %}
+{% block content %}
+{% if error %}
+<div class="err">{{ error }} {% if error.retry_after %}（{{ error.retry_after }} 秒后可重试）{% endif %}</div>
+{% else %}
+<div class="panel">
+  <h2>{{ detail.name }}</h2>
+  <div class="muted">源角色 ID：{{ source_id }}</div>
+  <div style="white-space:pre-wrap; margin-top:10px">{{ detail.profile or detail.description or '' }}</div>
+  {% if existing %}
+  <div class="ok" style="margin-top:12px">该角色已导入过，确认将打开既有卡片（不会重复建卡）。</div>
+  {% endif %}
+  <form method="post" action="/import/seiyuu/{{ source_id }}/confirm">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit">明确确认，保存本地快照</button>
+  </form>
+  <a class="btn btn-light" href="/import/seiyuu">返回列表</a>
+</div>
+{% endif %}
+{% endblock %}

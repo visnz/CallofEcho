@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}对接状态 · 声海回廊{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>声优图谱对接</h2>
+  <table>
+    <tr><th>基址</th><td>{{ base_url }}</td></tr>
+    <tr><th>口令</th><td>{{ '已配置（值不显示）' if token_configured else '未配置' }}</td></tr>
+    <tr><th>健康检查</th><td>
+      {% if health %}<span style="color:#2a6b3a">连通</span> · {{ health | tojson }}
+      {% else %}<span style="color:#8a2a2a">失败</span> · {{ error }}{% endif %}
+    </td></tr>
+  </table>
+  <p class="muted">401 请检查对接口令；404 区分接口停用与角色不存在；502 保留已有数据可重试；503 图片等待按 Retry-After 延时。</p>
+</div>
+{% endblock %}

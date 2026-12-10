@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}{{ module.name }} · 模组卡{% endblock %}
+{% block content %}
+{% set m = module.raw.module %}
+<div class="layout has-side">
+  {% include "_module_picker.html" %}
+  <div>
+
+    {# ── 顶部 metadata 条 ── #}
+    <div class="meta-strip">
+      <span><b>mod_id</b><span class="meta-code">{{ module.module_id }}</span></span>
+      <span class="sep">|</span>
+      <span><b>rev</b>{{ module.current_revision }}</span>
+      <span class="sep">|</span>
+      <span><b>格式</b>garden_module · schema v{{ m.schema_version or '?' }}</span>
+      <span class="sep">|</span>
+      <span><b>创建</b>{{ module.created_at }}</span>
+      <span class="sep">|</span>
+      <span><b>更新</b>{{ module.updated_at }}</span>
+    </div>
+
+    {% if edit %}
+    {# ── 编辑模式：常驻操作条 + 双编辑器 ── #}
+    <div class="sticky-actions">
+      <b>编辑：{{ module.name }}</b>
+      <span class="seg">
+        <button type="button" id="tab-page" onclick="setMode('page')">页面模式</button>
+        <button type="button" id="tab-json" onclick="setMode('json')">JSON 原格式</button>
+      </span>
+      <button type="submit" form="form-page" class="primary" id="save-page">保存（新 revision）</button>
+      <button type="submit" form="form-json" class="primary" id="save-json" hidden>保存（新 revision）</button>
+      <a class="btn secondary" href="/modules/{{ module.module_id }}">关闭编辑模式</a>
+    </div>
+    <div class="panel">
+      <form method="post" action="/modules/{{ module.module_id }}/edit" id="form-page">
+        <p class="muted">页面模式覆盖名称、简介、开场与世界设定；阵容 / 地点 / 物品等结构请用 JSON 原格式编辑。</p>
+        <div class="two-col">
+          <label>名称<input type="text" name="name" value="{{ m.manifest.name }}"></label>
+          <label>英文标题<input type="text" name="title_en" value="{{ m.manifest.title_en or '' }}"></label>
+          <label class="break">简介<textarea name="description" rows="3">{{ m.manifest.description or '' }}</textarea></label>
+          <label class="break">开场正文<textarea name="opening_text" rows="5">{{ (m.opening or {}).get('text', '') }}</textarea></label>
+          {% set w = m.world or {} %}
+          <label class="break">前提<input type="text" name="premise" value="{{ w.get('premise', '') }}"></label>
+          <label>时代<input type="text" name="era" value="{{ w.get('era', '') }}"></label>
+          <label>技术与魔法<input type="text" name="technology_and_magic" value="{{ w.get('technology_and_magic', '') }}"></label>
+          <label class="break">氛围<textarea name="atmosphere" rows="3">{{ w.get('atmosphere', '') }}</textarea></label>
+        </div>
+        <div class="row" style="margin-top:.4rem">
+          <button type="submit" class="primary">保存（新 revision）</button>
+          <a class="btn secondary" href="/modules/{{ module.module_id }}">关闭编辑模式</a>
+        </div>
+      </form>
+      <form method="post" action="/modules/{{ module.module_id }}/edit" id="form-json" hidden>
+        <label>模组 JSON（garden_module 完整结构）
+          <textarea name="payload_json" rows="26" class="mono">{{ module.raw | tojson(indent=2) }}</textarea>
+        </label>
+        <div class="row">
+          <button type="submit" class="primary">保存（新 revision）</button>
+          <a class="btn secondary" href="/modules/{{ module.module_id }}">关闭编辑模式</a>
+        </div>
+      </form>
+    </div>
+    <script>
+    function setMode(m){
+      document.getElementById('form-page').hidden = (m==='json');
+      document.getElementById('form-json').hidden = (m==='page');
+      document.getElementById('save-page').hidden = (m==='json');
+      document.getElementById('save-json').hidden = (m==='page');
+      document.getElementById('tab-page').className = m==='page' ? 'on' : '';
+      document.getElementById('tab-json').className = m==='json' ? 'on' : '';
+    }
+    setMode('page');
+    </script>
+
+    {% else %}
+    {# ── 阅读模式（默认）：分节折叠 + JSON 原格式 ── #}
+    <div class="panel">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">{{ module.name }}{% if m.manifest.title_en %} <span class="muted" style="font-weight:400">（{{ m.manifest.title_en }}）</span>{% endif %}</h2>
+        <span class="row" style="gap:.6rem">
+          <span class="seg">
+            <button type="button" id="view-tab-page" onclick="setView('page')" class="on">资料</button>
+            <button type="button" id="view-tab-json" onclick="setView('json')">JSON 原格式</button>
+          </span>
+          <a class="btn secondary" href="/modules/{{ module.module_id }}?edit=1">✏️ 打开编辑模式</a>
+        </span>
+      </div>
+      {% if m.manifest.description %}<div class="prose" style="margin-top:.5rem">{{ m.manifest.description }}</div>{% endif %}
+    </div>
+
+    <div id="view-page">
+      {% set w = m.world or {} %}
+      <details class="module-section" open>
+        <summary>世界与风格</summary>
+        <div class="body">
+          {% for key, title in [('premise','前提'),('era','时代'),('culture','文化'),('technology_and_magic','技术与魔法'),('atmosphere','氛围')] %}
+          {% if w.get(key) %}
+          <div class="section-title">{{ title }}</div>
+          <div class="prose">{{ w[key] }}</div>
+          {% endif %}
+          {% endfor %}
+          {% set c = m.constraints or {} %}
+          {% if c.get('hard') or c.get('soft') %}
+          <div class="section-title">约束</div>
+          <table>
+            {% for x in c.get('hard', []) %}<tr><td>🔒 {{ x }}</td></tr>{% endfor %}
+            {% for x in c.get('soft', []) %}<tr><td>○ {{ x }}</td></tr>{% endfor %}
+          </table>
+          {% endif %}
+        </div>
+      </details>
+
+      <details class="module-section" open>
+        <summary>开场</summary>
+        <div class="body">
+          <div class="prose">{{ (m.opening or {}).get('text', '') }}</div>
+        </div>
+      </details>
+
+      <details class="module-section" open>
+        <summary>阵容（{{ cast_cards|length }} 张站内角色卡）</summary>
+        <div class="body">
+          <table>
+            {% for c in cast_cards %}
+            <tr><th style="width:160px"><a href="/cards/{{ c.card_id }}">{{ c.name }}</a></th>
+                <td class="muted">{{ c.nickname or '' }}</td></tr>
+            {% endfor %}
+          </table>
+          {% if not cast_cards %}<p class="muted">未找到对应站内卡。</p>{% endif %}
+        </div>
+      </details>
+
+      <details class="module-section">
+        <summary>地点（{{ (m.locations or [])|length }}）</summary>
+        <div class="body">
+          <table>
+            {% for loc in m.locations or [] %}
+            <tr><th style="width:140px">{{ loc.name }}</th><td class="prose">{{ loc.description or '' }}</td></tr>
+            {% endfor %}
+          </table>
+        </div>
+      </details>
+
+      {% set items = m.get('items') or [] %}
+      {% if items %}
+      <details class="module-section">
+        <summary>物品（{{ items|length }}）</summary>
+        <div class="body">
+          <table>
+            {% for it in items %}
+            <tr><th style="width:140px">{{ it.name }}</th><td class="prose">{{ it.description or '' }}</td></tr>
+            {% endfor %}
+          </table>
+        </div>
+      </details>
+      {% endif %}
+
+      <details class="module-section">
+        <summary>版本历史（{{ revisions|length }}）</summary>
+        <div class="body">
+          <table>
+            <tr><th style="width:60px">rev</th><th>时间</th></tr>
+            {% for r in revisions %}<tr><td>{{ r.revision }}</td><td>{{ r.created_at }}</td></tr>{% endfor %}
+          </table>
+        </div>
+      </details>
+    </div>
+    <div id="view-json" hidden>
+      <div class="panel">
+        <pre class="mono" style="max-height:70vh;overflow:auto;background:#f8fcff;border:1px solid var(--line);border-radius:10px;padding:.9rem;white-space:pre-wrap">{{ module.raw | tojson(indent=2) }}</pre>
+      </div>
+    </div>
+    <script>
+    function setView(v){
+      document.getElementById('view-page').hidden = (v==='json');
+      document.getElementById('view-json').hidden = (v==='page');
+      document.getElementById('view-tab-page').className = v==='page' ? 'on' : '';
+      document.getElementById('view-tab-json').className = v==='json' ? 'on' : '';
+    }
+    </script>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

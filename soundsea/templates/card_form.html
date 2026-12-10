@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ '编辑' if card else '新建' }}卡片 · 声海回廊{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:900px;margin:auto">
+  <h2>{{ '编辑：' + card.name if card else '新建卡片' }}</h2>
+  <div class="row" style="margin-bottom:.8rem">
+    <button type="button" class="secondary" id="tab-page" onclick="setMode('page')">页面模式</button>
+    <button type="button" class="secondary" id="tab-json" onclick="setMode('json')">JSON 原格式</button>
+  </div>
+  <form method="post" action="{{ '/cards/' + card.card_id + '/edit' if card else '/cards' }}" id="form-page">
+    {% for key, label in page_fields %}
+    <label>{{ label }}
+      {% if key in wide_fields %}
+      <textarea name="{{ key }}" rows="4">{{ payload.get(key, '') }}</textarea>
+      {% else %}
+      <input type="text" name="{{ key }}" value="{{ payload.get(key, '') }}">
+      {% endif %}
+    </label>
+    {% endfor %}
+    <label>备选开场（用单独一行 --- 分隔多个）</label>
+    <textarea name="alternate_greetings" rows="4">{{ (payload.alternate_greetings or []) | join('\n---\n') }}</textarea>
+    <label>标签（逗号分隔）</label>
+    <input type="text" name="tags" value="{{ (payload.tags or []) | join(', ') }}">
+    <label>自定义字段（JSON 数组，最多 12 项 [{"label":"","value":""}]）</label>
+    <textarea name="custom_fields_json" rows="4" class="mono">{{ payload.custom_fields | tojson(indent=2) if payload.custom_fields else '' }}</textarea>
+    <input type="hidden" name="change_note" value="">
+    <button type="submit" class="primary">保存（生成新 revision）</button>
+  </form>
+  <form method="post" action="{{ '/cards/' + card.card_id + '/edit' if card else '/cards' }}" id="form-json" hidden>
+    <label>payload JSON（通用模型 soundsea_card）</label>
+    <textarea name="payload_json" rows="22" class="mono">{{ payload | tojson(indent=2) }}</textarea>
+    <label>变更说明</label>
+    <input type="text" name="change_note">
+    <button type="submit" class="primary">保存（生成新 revision）</button>
+  </form>
+</div>
+<script>
+function setMode(m){
+  document.getElementById('form-page').hidden = (m==='json');
+  document.getElementById('form-json').hidden = (m==='page');
+  document.getElementById('tab-page').className = m==='page' ? 'primary' : 'secondary';
+  document.getElementById('tab-json').className = m==='json' ? 'primary' : 'secondary';
+}
+setMode('page');
+</script>
+<style>.mono{font-family:"IBM Plex Mono",Consolas,monospace;font-size:.88rem}</style>
+{% endblock %}

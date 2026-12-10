@@ -1,0 +1,59 @@
+{# 左列：全部管理功能 —— 检索、分组、列表，以及卡片操作、新建、导入、回收站 #}
+<aside class="picker">
+  <form method="get" action="{{ '/cards/' + card.card_id if card else '/cards' }}">
+    <input type="text" name="q" value="{{ q }}" placeholder="检索名字 / 昵称…">
+  </form>
+
+  <div class="picker-label">分组</div>
+  <div>
+    <a class="pill {% if not group %}active{% endif %}" href="/cards{{ '?trash=1' if trash }}">全部</a>
+    {% for g in groups %}
+    <a class="pill {% if group==g %}active{% endif %}" href="/cards?group={{ g }}">{{ g }}</a>
+    {% endfor %}
+  </div>
+
+  <div class="picker-label">{{ '回收站' if trash else '卡片' }}（{{ sidebar_cards|length }}）</div>
+  <div class="list">
+    {% for c in sidebar_cards %}
+    <a class="side-card {% if card and card.card_id==c.card_id %}current{% endif %}" href="/cards/{{ c.card_id }}">
+      {% if c.pinned %}<span class="pin-mark">📌</span>{% endif %}{{ c.name }}
+      {% if c.nickname %}<span class="nick">（{{ c.nickname }}）</span>{% endif %}
+    </a>
+    {% else %}<div class="muted">{{ '回收站为空' if trash else '还没有卡片' }}</div>{% endfor %}
+  </div>
+
+  <div class="manage">
+    <a class="btn primary" href="/cards/new">＋ 新建卡片</a>
+    {% if card %}
+      {% if card.deleted_at %}
+      <form method="post" action="/cards/{{ card.card_id }}/restore"><button class="btn primary" type="submit">♻ 恢复此卡</button></form>
+      {% else %}
+      <a class="btn secondary" href="{{ '/cards/' + card.card_id + ('' if edit else '?edit=1') }}">{{ '关闭编辑模式' if edit else '✏️ 打开编辑模式' }}</a>
+      <form method="post" action="/cards/{{ card.card_id }}/clone"><button class="btn secondary" type="submit">⧉ 克隆此卡（含词条图片）</button></form>
+      <form method="post" action="/cards/{{ card.card_id }}/pin">
+        <input type="hidden" name="pinned" value="{{ 'false' if card.pinned else 'true' }}">
+        <button class="btn secondary" type="submit">{{ '📌 取消置顶' if card.pinned else '📌 置顶' }}</button>
+      </form>
+      <form method="post" action="/cards/{{ card.card_id }}/group" class="inline">
+        <input type="text" name="group_name" value="{{ card.group_name or '' }}" placeholder="分组名" list="group-names">
+        <datalist id="group-names">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
+        <button class="btn secondary" type="submit">设分组</button>
+      </form>
+      <a class="btn secondary" href="/cards/{{ card.card_id }}/export">⤓ 导出（V3 / md / zip）</a>
+      <form method="post" action="/cards/{{ card.card_id }}/delete"><button class="btn danger" type="submit">🗑 移入回收站</button></form>
+      {% endif %}
+    {% endif %}
+    <a class="btn secondary" href="/cards/framework.json">⤓ 下载框架 JSON</a>
+    <a class="btn secondary" href="{{ '/cards' if trash else '/cards?trash=1' }}">{{ '← 返回卡片列表' if trash else '🗑 回收站' }}</a>
+
+    <div class="picker-label">导入（先预览后入库）</div>
+    <form method="post" action="/import/card" enctype="multipart/form-data" style="display:grid;gap:.3rem">
+      <select name="kind">
+        <option value="v3">V3 角色卡</option>
+        <option value="framework">框架 JSON（AI 回填）</option>
+      </select>
+      <input type="file" name="file" accept=".json" required>
+      <button type="submit" class="btn secondary">解析并预览</button>
+    </form>
+  </div>
+</aside>

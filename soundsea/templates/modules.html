@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}模组卡 · 声海回廊{% endblock %}
+{% block content %}
+<div class="layout has-side">
+  {% include "_module_picker.html" %}
+  <div class="panel empty">
+    <p style="font-size:1.3rem;margin:0 0 .5rem">🗺 选择左侧模组开始查看</p>
+    <p class="muted">garden_module 格式的模组入库后，内嵌角色卡会自动映射到站内心设卡。</p>
+  </div>
+</div>
+{% endblock %}

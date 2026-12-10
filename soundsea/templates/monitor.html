@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}监控 · 声海回廊{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>运行监控 <span class="muted" id="tick">连接中…</span></h2>
+  <table>
+    <tr><th>版本</th><td id="ver">-</td></tr>
+    <tr><th>数据格式版本</th><td id="dver">-</td></tr>
+    <tr><th>运行时长</th><td id="uptime">-</td></tr>
+    <tr><th>进程</th><td id="proc">-</td></tr>
+    <tr><th>图谱对接</th><td id="seiyuu">-</td></tr>
+  </table>
+</div>
+<div class="panel">
+  <h2>存储</h2>
+  <table id="storage"></table>
+</div>
+<div class="panel">
+  <h2>数据量</h2>
+  <table id="counts"></table>
+</div>
+<div class="panel">
+  <h2>最近请求（30 条）</h2>
+  <table id="requests"><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr></table>
+</div>
+<script>
+function fmtBytes(b){ if(b<1024)return b+" B"; if(b<1048576)return (b/1024).toFixed(1)+" KiB"; return (b/1048576).toFixed(1)+" MiB"; }
+function fmtUptime(s){ const h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h>0 ? h+"h "+m+"m" : m+"m "+(s%60)+"s"; }
+async function tick(){
+  try{
+    const d = await (await fetch("/api/status")).json();
+    document.getElementById("tick").textContent = "已连接 · 每 3 秒刷新 · " + new Date().toLocaleTimeString();
+    document.getElementById("ver").textContent = d.app.version;
+    document.getElementById("dver").textContent = d.app.data_version;
+    document.getElementById("uptime").textContent = fmtUptime(d.app.uptime_s);
+    document.getElementById("proc").textContent = "pid " + d.process.pid + (d.process.rss_mb ? " · 内存 " + d.process.rss_mb + " MiB" : "");
+    document.getElementById("seiyuu").innerHTML = d.seiyuu.ok
+      ? '<span style="color:#2a6b3a">连通</span>'
+      : '<span style="color:#8a2a2a">' + d.seiyuu.kind + '</span> ' + (d.seiyuu.detail||"");
+    document.getElementById("storage").innerHTML =
+      "<tr><th>数据库</th><td>"+fmtBytes(d.storage.db_bytes)+"</td></tr>"+
+      "<tr><th>WAL</th><td>"+fmtBytes(d.storage.wal_bytes)+"</td></tr>"+
+      "<tr><th>附件</th><td>"+d.storage.assets.files+" 个 · "+fmtBytes(d.storage.assets.bytes)+"</td></tr>"+
+      "<tr><th>缓存</th><td>"+d.storage.cache.files+" 个 · "+fmtBytes(d.storage.cache.bytes)+"</td></tr>";
+    document.getElementById("counts").innerHTML =
+      Object.entries(d.counts).map(([k,v])=>"<tr><th>"+k+"</th><td>"+v+"</td></tr>").join("");
+    document.getElementById("requests").innerHTML =
+      "<tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr>"+
+      d.requests.map(r=>{
+        const color = r.status>=500?"#8a2a2a":(r.status>=400?"#8a5a00":"#2a6b3a");
+        return "<tr><td>"+r.ts+"</td><td>"+r.method+"</td><td>"+r.path+
+          (r.error?" <span class='muted'>"+r.error+"</span>":"")+
+          "</td><td style='color:"+color+"'>"+r.status+"</td><td>"+r.ms+" ms</td></tr>";
+      }).join("");
+  }catch(e){
+    document.getElementById("tick").textContent = "连接失败：" + e;
+  }
+}
+tick(); setInterval(tick, 3000);
+</script>
+{% endblock %}

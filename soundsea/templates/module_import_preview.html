@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}模组导入预览 · 声海回廊{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:900px;margin:auto">
+  <h2>模组导入预览：{{ manifest.name }}</h2>
+  <p class="muted">文件 {{ filename }} · mod_id {{ manifest.mod_id }} · 版本 {{ manifest.version or '-' }}</p>
+  <table>
+    <tr><th style="width:120px">描述</th><td style="white-space:pre-wrap">{{ (manifest.description or '')[:300] }}</td></tr>
+    <tr><th>语言 / 叙事模式</th><td>{{ manifest.language or '-' }} / {{ manifest.narrative_mode or '-' }}</td></tr>
+    <tr><th>内嵌角色卡</th><td>{% for gid, w in raw.cards.items() %}{{ w.template.name }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
+    <tr><th>地点</th><td>{{ raw.module.locations | length }} 处</td></tr>
+  </table>
+  <p class="muted">确认后模组入库并保存原始内容；内嵌角色卡映射为通用卡（已有同 garden_card_id 的卡自动跳过）。</p>
+  <form method="post" action="/modules/import/confirm">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" class="primary">明确确认，保存导入</button>
+    <a class="btn secondary" href="/modules">取消</a>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}导入预览 · 声海回廊{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:900px;margin:auto">
+  <h2>导入预览：{{ summary.name or '未命名' }}（{{ summary.kind }}）</h2>
+  <p class="muted">文件 {{ filename }}。确认后将创建新卡。</p>
+  <table>
+    <tr><th>字段</th><th>内容预览</th></tr>
+    {% for key in ['name','nickname','species','identity','appearance','background','personality','speech_style','description','scenario','first_mes','player_relationship'] %}
+    {% if payload.get(key) %}<tr><th style="width:110px">{{ key }}</th><td style="white-space:pre-wrap">{{ payload[key][:200] }}</td></tr>{% endif %}
+    {% endfor %}
+  </table>
+  <form method="post" action="/import/card/confirm">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" class="primary">明确确认，保存导入</button>
+    <a class="btn secondary" href="/cards">取消</a>
+  </form>
+</div>
+{% endblock %}

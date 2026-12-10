@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}导出 · {{ card.name }}{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>导出「{{ card.name }}」</h2>
+  <p class="muted">三种格式。md 中嵌入的 JSON 块与 character.json 逐字段一致（严格符合 V3）；ZIP 含全部词条附件与 SHA-256 清单。</p>
+  <a class="btn" href="/cards/{{ card.card_id }}/export.json">V3 JSON</a>
+  <a class="btn" href="/cards/{{ card.card_id }}/export.md">Markdown</a>
+  <a class="btn" href="/cards/{{ card.card_id }}/export.zip">ZIP 包</a>
+</div>
+{% endblock %}

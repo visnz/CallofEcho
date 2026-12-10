@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}从图谱导入 · 声海回廊{% endblock %}
+{% block content %}
+{% if error %}
+<div class="err">
+  {% if error.kind == 'auth' %}认证失败（401）：请检查对接口令。
+  {% elif error.kind == 'disabled' %}对接未启用：未配置 SEIYUU_TOKEN。
+  {% elif error.kind == 'offline' %}图谱不可达：{{ error }}。
+  {% else %}{{ error }}{% endif %}
+</div>
+{% if local_snapshots %}
+<div class="panel">
+  <h2>本地已有快照（离线可读）</h2>
+  <table>
+    <tr><th>角色</th><th>源 ID</th><th>导入时间</th><th>状态</th></tr>
+    {% for s in local_snapshots %}
+    <tr><td><a href="/cards/{{ s.card_id }}">{{ s.name }}</a></td><td>{{ s.source_character_id }}</td><td>{{ s.imported_at }}</td><td>{{ s.source_status }}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+{% else %}
+<div class="panel">
+  <form method="get" style="display:flex; gap:10px; align-items:flex-end;">
+    <div style="flex:1"><label>检索</label><input type="text" name="q" value="{{ q }}"></div>
+    <div><label>星级</label>
+      <select name="star">
+        <option value="">全部</option>
+        {% for s in [5,4,3,2,1] %}<option value="{{ s }}" {% if star==s %}selected{% endif %}>{{ s }} 星以上</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit">查询</button>
+  </form>
+</div>
+<div class="panel">
+  <h2>图谱角色</h2>
+  <table>
+    <tr><th>名字</th><th>简介</th><th></th></tr>
+    {% for c in (result.characters or result.items or []) %}
+    <tr>
+      <td>{{ c.name }}</td>
+      <td class="muted">{{ (c.profile or c.description or '')[:80] }}</td>
+      <td><a class="btn btn-light" style="margin:0" href="/import/seiyuu/{{ c.id }}">预览</a></td>
+    </tr>
+    {% else %}<tr><td colspan="3" class="muted">无结果。</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endblock %}

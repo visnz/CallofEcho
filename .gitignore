@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+assets/
+cache/
+app.env
+*.egg-info/
+# 项目交接文件含服务器与对接细节，不入库
+docs/声海回廊项目交接.md

@@ -1,0 +1,26 @@
+{# 模组页左列：模组列表 + 管理（导入 / 编辑 / 导出 / 删除） #}
+<aside class="picker">
+  <div class="picker-label">模组（{{ modules|length }}）</div>
+  <div class="list">
+    {% for m in modules %}
+    <a class="side-card {% if module and module.module_id==m.module_id %}current{% endif %}" href="/modules/{{ m.module_id }}">
+      {{ m.name }} <span class="nick">rev {{ m.current_revision }}</span>
+    </a>
+    {% else %}<div class="muted">还没有模组</div>{% endfor %}
+  </div>
+  <div class="manage">
+    {% if module %}
+    <a class="btn secondary" href="{{ '/modules/' + module.module_id + ('' if edit else '?edit=1') }}">{{ '关闭编辑模式' if edit else '✏️ 打开编辑模式' }}</a>
+    <a class="btn secondary" href="/modules/{{ module.module_id }}/export.json">⤓ 导出模组 JSON</a>
+    <form method="post" action="/modules/{{ module.module_id }}/delete"
+          onsubmit="return confirm('删除模组「{{ module.name }}」？随模组导入的角色卡会保留。')">
+      <button class="btn danger" type="submit">🗑 删除模组</button>
+    </form>
+    {% endif %}
+    <div class="picker-label">导入（先预览后入库）</div>
+    <form method="post" action="/modules/import" enctype="multipart/form-data" style="display:grid;gap:.3rem">
+      <input type="file" name="file" accept=".json" required>
+      <button type="submit" class="btn secondary">解析并预览</button>
+    </form>
+  </div>
+</aside>
