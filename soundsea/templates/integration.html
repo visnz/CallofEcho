@@ -1,16 +1,91 @@
 {% extends "base.html" %}
 {% block title %}对接状态 · 声海回廊{% endblock %}
 {% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">声优图谱 · 对接</span>
+    <h1>声优图谱对接</h1>
+    <p class="lead">检查基址、口令与健康检查。对接是次要入口，失败不会影响本地卡片的读写与导出。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-secondary" href="/import/seiyuu">
+      <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>图谱导入
+    </a>
+    <a class="btn btn-secondary" href="/settings">
+      <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回设置
+    </a>
+  </div>
+</div>
+
+{% if health %}
+<div class="notice ok" role="status">
+  <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+  <div>
+    <strong>图谱连通</strong>
+    <p>健康检查已通过，可以浏览与导入色谱角色。</p>
+  </div>
+</div>
+{% else %}
+<div class="notice error" role="alert">
+  <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+  <div>
+    <strong>健康检查失败</strong>
+    <p>{{ error }}</p>
+    <p class="muted" style="margin:6px 0 0">401 请检查对接口令；404 区分接口停用与角色不存在；502 保留已有数据可重试；503 图片等待按 Retry-After 延时。</p>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">连接配置</div>
+      <span class="panel-sub">来自环境变量</span>
+    </div>
+    <dl class="kv">
+      <dt>基址</dt>
+      <dd class="mono">{{ base_url }}</dd>
+      <dt>口令</dt>
+      <dd>{{ '已配置（值不显示）' if token_configured else '未配置' }}</dd>
+      <dt>健康检查</dt>
+      <dd>
+        {% if health %}<span class="status-ok">连通</span>
+        {% else %}<span class="status-bad">失败</span>{% endif %}
+      </dd>
+      <dt>接口版本</dt>
+      <dd>声优图谱 API v1</dd>
+    </dl>
+    <p class="muted" style="margin:14px 0 0">口令只从环境变量读取，页面不会显示明文，也不会写入数据库。</p>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">健康响应</div>
+      <span class="panel-sub">/health</span>
+    </div>
+    {% if health %}
+    <pre class="code">{{ health | tojson(indent=2) }}</pre>
+    {% else %}
+    <pre class="code">{{ error | string }}</pre>
+    {% endif %}
+  </div>
+</div>
+
 <div class="panel">
-  <h2>声优图谱对接</h2>
-  <table>
-    <tr><th>基址</th><td>{{ base_url }}</td></tr>
-    <tr><th>口令</th><td>{{ '已配置（值不显示）' if token_configured else '未配置' }}</td></tr>
-    <tr><th>健康检查</th><td>
-      {% if health %}<span style="color:#2a6b3a">连通</span> · {{ health | tojson }}
-      {% else %}<span style="color:#8a2a2a">失败</span> · {{ error }}{% endif %}
-    </td></tr>
-  </table>
-  <p class="muted">401 请检查对接口令；404 区分接口停用与角色不存在；502 保留已有数据可重试；503 图片等待按 Retry-After 延时。</p>
+  <div class="panel-head">
+    <div class="panel-title">故障对照</div>
+    <span class="panel-sub">先看状态码</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>状态</th><th>含义</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td class="num">401</td><td>认证失败</td><td>检查 SEIYUU_TOKEN 是否与图谱一致</td></tr>
+        <tr><td class="num">404</td><td>接口停用或角色不存在</td><td>确认图谱版本，或换一个角色 ID</td></tr>
+        <tr><td class="num">502</td><td>上游暂时失败</td><td>已有数据保留，稍后重试</td></tr>
+        <tr><td class="num">503</td><td>图片等待</td><td>按 Retry-After 延时后再试</td></tr>
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}

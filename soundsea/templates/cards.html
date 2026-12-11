@@ -3,9 +3,76 @@
 {% block content %}
 <div class="layout has-side">
   {% include "_sidebar.html" %}
-  <div class="panel empty">
-    <p style="font-size:1.3rem;margin:0 0 .5rem">🕊 选择左侧卡片开始查看</p>
-    <p class="muted">也可以新建、导入 V3 角色卡或框架 JSON；管理操作都在左列。</p>
+  <div class="workspace">
+
+    {% if sidebar_cards %}
+    <div class="section-head">
+      <div>
+        <span class="eyebrow">{{ '回收站' if trash else 'Collection' }}</span>
+        <h2 style="margin-top:7px">{{ '回收站中的卡片' if trash else '全部人设卡' }}</h2>
+      </div>
+      <p>{{ sidebar_cards|length }} 张{% if group == ungrouped %} · 未分组{% elif group %} · 分组「{{ group }}」{% endif %}{% if q %} · 检索「{{ q }}」{% endif %}</p>
+    </div>
+
+    <div class="wall">
+      {% for c in sidebar_cards %}
+      <a class="card-tile" href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}">
+        {% if c.pinned %}
+        <span class="tile-pin" title="已置顶"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg></span>
+        {% endif %}
+        <span class="tile-glyph" aria-hidden="true">{{ c.name[0] }}</span>
+        <div>
+          <h3>{{ c.name }}</h3>
+          {% if c.nickname %}<span class="tile-nick">{{ c.nickname }}</span>{% endif %}
+        </div>
+        <div class="tile-foot">
+          <span class="group">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+            {{ c.group_name or source_labels.get(c.source_type, c.source_type) }}
+          </span>
+          <span>{{ c.updated_at | dt('%Y-%m-%d') }}</span>
+        </div>
+      </a>
+      {% endfor %}
+
+      {% if not trash %}
+      <a class="card-tile tile-new" href="/cards/new">
+        <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+        <span>新建卡片</span>
+      </a>
+      {% endif %}
+    </div>
+
+    {% else %}
+    <div class="empty-hero">
+      <svg class="echo-art" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+        <circle cx="60" cy="60" r="8.5" fill="currentColor"/>
+        <circle cx="60" cy="60" r="26" stroke="currentColor" stroke-width="2" opacity=".72"/>
+        <circle cx="60" cy="60" r="45" stroke="currentColor" stroke-width="1.4" opacity=".4"/>
+        <circle cx="60" cy="60" r="60" stroke="currentColor" stroke-width="1" opacity=".2"/>
+      </svg>
+      <h2>{{ '回收站是空的' if trash else '回廊还没有回声' }}</h2>
+      <p>
+        {% if trash %}
+        移入回收站的卡片会暂存在这里，随时可以恢复。
+        {% elif q or group %}
+        没有符合当前筛选的卡片。换个关键词，或回到「全部」分组看看。
+        {% else %}
+        从新建一张卡开始，或把 V3 角色卡、AI 回填的框架 JSON 导入进来。图片与词条会跟随卡片一起保存。
+        {% endif %}
+      </p>
+      <div class="btn-row">
+        {% if q or group %}
+        <a class="btn btn-primary" href="/cards{{ '?trash=1' if trash }}">清除筛选</a>
+        {% else %}
+        <a class="btn btn-primary" href="/cards/new">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新建第一张卡
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
   </div>
 </div>
 {% endblock %}

@@ -1,21 +1,79 @@
 {% extends "base.html" %}
 {% block title %}图谱角色预览 · 声海回廊{% endblock %}
 {% block content %}
-{% if error %}
-<div class="err">{{ error }} {% if error.retry_after %}（{{ error.retry_after }} 秒后可重试）{% endif %}</div>
-{% else %}
-<div class="panel">
-  <h2>{{ detail.name }}</h2>
-  <div class="muted">源角色 ID：{{ source_id }}</div>
-  <div style="white-space:pre-wrap; margin-top:10px">{{ detail.profile or detail.description or '' }}</div>
-  {% if existing %}
-  <div class="ok" style="margin-top:12px">该角色已导入过，确认将打开既有卡片（不会重复建卡）。</div>
-  {% endif %}
-  <form method="post" action="/import/seiyuu/{{ source_id }}/confirm">
-    <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit">明确确认，保存本地快照</button>
-  </form>
-  <a class="btn btn-light" href="/import/seiyuu">返回列表</a>
+<div class="page-head">
+  <div>
+    <span class="eyebrow">声优图谱 · 预览</span>
+    <h1>{{ detail.name if detail else '无法读取角色' }}</h1>
+    <p class="lead">源角色 ID <span class="mono">{{ source_id }}</span>。确认后保存为本地快照，之后即使图谱离线也能阅读。</p>
+  </div>
+  <a class="btn btn-secondary" href="/import/seiyuu">
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回列表
+  </a>
 </div>
+
+{% if error %}
+<div class="notice error" role="alert">
+  <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+  <div>
+    <strong>读取失败</strong>
+    <p>{{ error }}{% if error.retry_after %}（{{ error.retry_after }} 秒后可重试）{% endif %}</p>
+    <p class="muted" style="margin:6px 0 0">可以返回列表查看已有快照，或到对接状态页检查配置。</p>
+  </div>
+</div>
+<div class="btn-row">
+  <a class="btn btn-secondary" href="/settings/integration">对接状态</a>
+  <a class="btn btn-primary" href="/import/seiyuu">回到图谱列表</a>
+</div>
+{% else %}
+
+<div class="preview-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">角色资料</div>
+      <span class="tag sea">图谱快照</span>
+    </div>
+
+    {% if existing %}
+    <div class="notice ok" style="margin:0 0 14px">
+      <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+      <div>
+        <strong>这个角色已经导入过</strong>
+        <p>确认后会打开既有卡片，不会重复建卡。</p>
+      </div>
+    </div>
+    {% endif %}
+
+    {% set bio = detail.profile or detail.description %}
+    {% if bio %}
+    <div class="prose">{{ bio }}</div>
+    {% else %}
+    <p class="muted" style="margin:0">图谱没有提供简介。</p>
+    {% endif %}
+  </div>
+
+  <aside class="preview-side">
+    <div>
+      <span class="eyebrow">待导入</span>
+      <h2 style="margin:6px 0 4px;font-size:1.15rem">{{ detail.name or '未命名角色' }}</h2>
+      <p class="panel-sub" style="margin:0">{{ '已有快照' if existing else '将创建新的本地卡片' }}</p>
+    </div>
+    <dl class="facts" style="grid-template-columns:1fr">
+      <div class="fact"><dt>源角色 ID</dt><dd class="mono">{{ source_id }}</dd></div>
+      <div class="fact"><dt>状态</dt><dd>{{ '已导入' if existing else '未导入' }}</dd></div>
+      <div class="fact"><dt>来源</dt><dd>声优图谱</dd></div>
+    </dl>
+    <form method="post" action="/import/seiyuu/{{ source_id }}/confirm">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="btn btn-primary btn-block" type="submit">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+        {{ '打开既有卡片' if existing else '明确确认，保存本地快照' }}
+      </button>
+    </form>
+    <a class="btn btn-secondary btn-block" href="/import/seiyuu">取消</a>
+    <p class="panel-sub" style="margin:0">确认令牌一次性使用，重复提交不会产生第二张卡。</p>
+  </aside>
+</div>
+
 {% endif %}
 {% endblock %}

@@ -8,33 +8,80 @@ import secrets
 import sqlite3
 import time
 from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import jinja2
-from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 
-from . import DATA_VERSION, __version__, cards, modules as modules_mod, v3 as v3mod
+from . import DATA_VERSION, __version__, cards, merge as merge_mod, modules as modules_mod, v3 as v3mod
 from .config import Settings, check_storage, load_settings
 from .db import connect, migrate
 from .seiyuu import SeiyuuClient, SeiyuuError
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
+STATIC_DIR = Path(__file__).parent / "static"
 SOURCE_LABELS = {"manual": "自建", "v3": "V3", "seiyuu": "图谱", "module": "模组"}
 
-# 页面模式编辑器字段（通用模型顶层）
-PAGE_FIELDS = [
-    ("name", "名字"), ("nickname", "昵称"), ("species", "种族"),
-    ("gender", "性别"), ("identity", "身份"), ("age", "年龄/生命阶段"),
-    ("appearance", "外貌"), ("background", "背景"), ("personality", "性格"),
-    ("speech_style", "说话方式"), ("description", "人设正文"),
-    ("scenario", "情境"), ("first_mes", "开场"), ("mes_example", "示例对话"),
-    ("player_relationship", "与玩家初始关系"), ("player_address", "称呼玩家"),
-    ("player_calls_character", "玩家称呼角色"), ("intimacy_response", "亲密行为反应"),
+# 页面模式编辑器字段（通用模型顶层），按语义分组以承载分组表单
+PAGE_GROUPS = [
+    ("身份", [
+        ("name", "名字"), ("nickname", "昵称"), ("species", "种族"),
+        ("gender", "性别"), ("identity", "身份"), ("age", "年龄/生命阶段"),
+    ]),
+    ("人设", [
+        ("appearance", "外貌"), ("background", "背景"), ("personality", "性格"),
+        ("speech_style", "说话方式"), ("description", "人设正文"),
+    ]),
+    ("情境", [
+        ("scenario", "情境"), ("first_mes", "开场"), ("mes_example", "示例对话"),
+    ]),
+    ("关系", [
+        ("player_relationship", "与玩家初始关系"), ("player_address", "称呼玩家"),
+        ("player_calls_character", "玩家称呼角色"), ("intimacy_response", "亲密行为反应"),
+    ]),
+    ("创作与系统", [
+        ("creator_notes", "创作者备注"), ("creator", "作者"),
+        ("character_version", "卡版本"), ("system_prompt", "系统提示词"),
+        ("post_history_instructions", "历史后指令"),
+    ]),
 ]
+PAGE_FIELDS = [pair for _, group in PAGE_GROUPS for pair in group]
 WIDE_FIELDS = {"appearance", "background", "personality", "speech_style",
                "description", "scenario", "first_mes", "mes_example",
-               "player_relationship", "intimacy_response"}
+               "player_relationship", "intimacy_response",
+               "creator_notes", "system_prompt", "post_history_instructions"}
+# 单行输入但占满一行的字段
+FULL_FIELDS = {"identity"}
+
+
+def _safe_fromjson(value, fallback=None):
+    """模板过滤器：解析数据库里的 JSON 文本，失败时给出空列表/指定兜底。"""
+    if fallback is None:
+        fallback = []
+    if isinstance(value, (list, dict)):
+        return value
+    try:
+        return json.loads(value or "[]")
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _format_dt(value, fmt="%Y-%m-%d %H:%M"):
+    """模板过滤器：把 UTC ISO 时间（…Z）转成本地时区的可读写法。"""
+    if not value:
+        return ""
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone().strftime(fmt)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -42,14 +89,18 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.settings = settings
     app.state.started_at = time.time()
     app.state.request_log = deque(maxlen=200)
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(str(TEMPLATES_DIR)), autoescape=True
     )
     env.filters["tojson"] = lambda v, indent=None: json.dumps(v, ensure_ascii=False, indent=indent)
+    env.filters["fromjson"] = lambda v, fallback=None: _safe_fromjson(v, fallback)
+    env.filters["dt"] = _format_dt
 
     def db() -> sqlite3.Connection:
         conn = connect(settings.db_path)
         migrate(conn)
+        cards.ensure_sample_card(conn, v3mod.sample_payload)
         return conn
 
     def seiyuu() -> SeiyuuClient:
@@ -86,8 +137,11 @@ def create_app(settings: Settings) -> FastAPI:
         return {
             "sidebar_cards": cards.list_cards(conn, q, source, group, trash),
             "groups": cards.list_groups(conn),
+            "group_counts": cards.group_counts(conn),
+            "ungrouped": cards.UNGROUPED,
             "q": q, "group": group, "source": source, "trash": trash,
             "source_labels": SOURCE_LABELS,
+            "sample_card_id": cards.SAMPLE_CARD_ID,
         }
 
     # ------------------------------------------------------------ 监控
@@ -205,11 +259,18 @@ def create_app(settings: Settings) -> FastAPI:
         return Response(content=data, media_type="application/json",
                         headers={"Content-Disposition": 'attachment; filename="soundsea_card_framework.json"'})
 
+    @app.get("/cards/sample.json")
+    def sample_download():
+        data = json.dumps(v3mod.sample_framework(), ensure_ascii=False, indent=2)
+        return Response(content=data, media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="soundsea_card_sample.json"'})
+
     @app.get("/cards/new", response_class=HTMLResponse)
     def card_new():
         return render("card_form.html", active="cards", card=None,
                       payload=v3mod.empty_payload(),
-                      page_fields=PAGE_FIELDS, wide_fields=WIDE_FIELDS)
+                      page_fields=PAGE_FIELDS, page_groups=PAGE_GROUPS,
+                      wide_fields=WIDE_FIELDS)
 
     @app.post("/cards")
     async def card_create(request: Request):
@@ -246,20 +307,24 @@ def create_app(settings: Settings) -> FastAPI:
                           snapshot=snapshot, avatars=avatars, edit=edit,
                           origin_module=origin_module,
                           origin_garden_card_id=origin.get("garden_card_id", ""),
-                          page_fields=PAGE_FIELDS, wide_fields=WIDE_FIELDS,
+                          page_fields=PAGE_FIELDS, page_groups=PAGE_GROUPS,
+                          wide_fields=WIDE_FIELDS, full_fields=FULL_FIELDS,
                           entry_types=cards.list_entry_types(conn), **ctx)
         finally:
             conn.close()
 
-    async def _payload_from_form(request: Request) -> dict:
+    async def _payload_from_form(request: Request, base: dict | None = None) -> dict:
         form = await request.form()
         if "payload_json" in form:
             try:
                 return json.loads(str(form["payload_json"]))
             except json.JSONDecodeError:
                 raise HTTPException(400, "payload_json 不是合法 JSON")
-        # 页面模式：分字段组装
+        # 页面模式：在原内容上按字段覆盖，页面上没有的字段
+        # （character_book / life_form / extensions）保持原样，不会被保存冲掉
         payload = v3mod.empty_payload()
+        if base:
+            payload.update(base)
         for key, _ in PAGE_FIELDS:
             payload[key] = str(form.get(key, "")).strip()
         cf_raw = str(form.get("custom_fields_json", "")).strip()
@@ -284,15 +349,21 @@ def create_app(settings: Settings) -> FastAPI:
                 raise HTTPException(404, "卡片不存在")
             return render("card_form.html", active="cards", card=card,
                           payload=card["payload"],
-                          page_fields=PAGE_FIELDS, wide_fields=WIDE_FIELDS)
+                          page_fields=PAGE_FIELDS, page_groups=PAGE_GROUPS,
+                          wide_fields=WIDE_FIELDS)
         finally:
             conn.close()
 
     @app.post("/cards/{card_id}/edit")
     async def card_update(card_id: str, request: Request):
-        payload = await _payload_from_form(request)
+        if card_id == cards.SAMPLE_CARD_ID:
+            raise HTTPException(400, "样例卡不能直接修改，请先克隆再编辑")
         conn = db()
         try:
+            current = cards.get_card(conn, card_id)
+            if not current:
+                raise HTTPException(404, "卡片不存在")
+            payload = await _payload_from_form(request, current["payload"])
             note = (await request.form()).get("change_note", "")
             cards.update_card(conn, card_id, payload,
                               payload.get("name") or "未命名",
@@ -305,6 +376,8 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.post("/cards/{card_id}/pin")
     def card_pin(card_id: str, pinned: bool = Form(False)):
+        if card_id == cards.SAMPLE_CARD_ID:
+            raise HTTPException(400, "样例卡固定置顶")
         conn = db()
         try:
             cards.set_pinned(conn, card_id, pinned)
@@ -323,12 +396,73 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.post("/cards/{card_id}/delete")
     def card_delete(card_id: str):
+        if card_id == cards.SAMPLE_CARD_ID:
+            raise HTTPException(400, "样例卡不能删除")
         conn = db()
         try:
             cards.soft_delete(conn, card_id)
         finally:
             conn.close()
         return RedirectResponse("/cards", status_code=303)
+
+    @app.post("/cards/{card_id}/sample/refresh")
+    def sample_refresh(card_id: str):
+        """按当前通用模型的全部字段重新生成样例卡内容。"""
+        if card_id != cards.SAMPLE_CARD_ID:
+            raise HTTPException(404, "只有样例卡支持更新字段")
+        conn = db()
+        try:
+            cards.refresh_sample_card(conn, v3mod.sample_payload())
+        finally:
+            conn.close()
+        return RedirectResponse(f"/cards/{card_id}", status_code=303)
+
+    # ------------------------------------------------------------ 字段合并（样例卡入口）
+
+    merge_labels = {k: v for k, v in PAGE_FIELDS if k != "name"}
+
+    def _merge_page(conn, sources: list[str], target: str, error: str = "",
+                    done: str = "", status: int = 200):
+        preview, preview_error = None, ""
+        if sources or target:
+            try:
+                preview = merge_mod.plan(conn, merge_labels, sources, target)
+            except merge_mod.MergeError as exc:
+                preview_error = str(exc)
+        resp = render("field_merge.html", active="cards", card=None,
+                      catalog=merge_mod.catalog(conn, merge_labels),
+                      sources=sources, target=target, preview=preview,
+                      error=error or preview_error, done=done,
+                      target_label=(merge_mod.ref_label(target, merge_labels)
+                                    if target in sources else ""),
+                      sample_card_id=cards.SAMPLE_CARD_ID)
+        resp.status_code = status
+        return resp
+
+    @app.get("/fields/merge", response_class=HTMLResponse)
+    def field_merge_page(src: list[str] = Query(default=[]), target: str = "",
+                         done: str = ""):
+        conn = db()
+        try:
+            return _merge_page(conn, src, target, done=done)
+        finally:
+            conn.close()
+
+    @app.post("/fields/merge/apply")
+    def field_merge_apply(src: list[str] = Form(default=[]), target: str = Form(""),
+                          mode: str = Form("simple"),
+                          card_ids: list[str] = Form(default=[])):
+        conn = db()
+        try:
+            try:
+                result = merge_mod.apply(conn, merge_labels, src, target, mode, card_ids)
+            except merge_mod.AIMergeNotConfigured as exc:
+                return _merge_page(conn, src, target, error=str(exc), status=501)
+            except merge_mod.MergeError as exc:
+                return _merge_page(conn, src, target, error=str(exc), status=400)
+        finally:
+            conn.close()
+        return RedirectResponse(f"/fields/merge?done={result['updated']}", status_code=303)
 
     @app.post("/cards/{card_id}/restore")
     def card_restore(card_id: str):
@@ -460,11 +594,32 @@ def create_app(settings: Settings) -> FastAPI:
 
     # ------------------------------------------------------------ 导入（入口在各自 tab 内）
 
+    def _back_with_toast(request: Request, message: str, kind: str = "error",
+                         fallback: str = "/cards") -> RedirectResponse:
+        """回到来源页并在右侧弹出提示。只接受站内路径，防止开放跳转。"""
+        ref = urlsplit(request.headers.get("referer") or "")
+        path = ref.path if ref.path.startswith("/") and not ref.path.startswith("//") else fallback
+        if ref.netloc and ref.netloc != request.url.netloc:
+            path = fallback
+        query = [(k, v) for k, v in parse_qsl(ref.query) if k not in ("toast", "toast_kind")]
+        query += [("toast", message[:300]), ("toast_kind", kind)]
+        return RedirectResponse(f"{path}?{urlencode(query)}", status_code=303)
+
+    def _detect_kind(raw, kind: str) -> str:
+        """按文件里的 spec 自动判断格式，选错下拉框也能导入。"""
+        spec = raw.get("spec") if isinstance(raw, dict) else None
+        if spec == v3mod.SPEC:
+            return "framework"
+        if spec == v3mod.V3_SPEC:
+            return "v3"
+        return kind
+
     def _import_preview_conn(raw_json_bytes: bytes, kind: str) -> dict:
         try:
-            raw = json.loads(raw_json_bytes.decode("utf-8"))
+            raw = json.loads(raw_json_bytes.decode("utf-8-sig"))
         except Exception:
-            raise HTTPException(400, "文件不是合法 JSON")
+            raise HTTPException(400, "文件不是合法的 JSON，可能被截断或编码不是 UTF-8")
+        kind = _detect_kind(raw, kind)
         try:
             if kind == "v3":
                 payload = v3mod.parse_v3(raw, "", "")
@@ -474,13 +629,18 @@ def create_app(settings: Settings) -> FastAPI:
                 summary = {"name": payload.get("name", ""), "kind": "框架 JSON"}
             else:
                 raise HTTPException(400, f"未知导入类型: {kind}")
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
-        return {"payload": payload, "summary": summary}
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise HTTPException(400, str(exc) or "文件结构不符合预期")
+        return {"payload": payload, "summary": summary, "kind": kind}
 
     @app.post("/import/card", response_class=HTMLResponse)
-    async def import_card_preview(file: UploadFile, kind: str = Form("v3")):
-        parsed = _import_preview_conn(await file.read(), kind)
+    async def import_card_preview(request: Request, file: UploadFile, kind: str = Form("v3")):
+        try:
+            parsed = _import_preview_conn(await file.read(), kind)
+        except HTTPException as exc:
+            name = file.filename or "文件"
+            return _back_with_toast(request, f"「{name}」导入失败：{exc.detail}")
+        kind = parsed["kind"]
         token = secrets.token_hex(16)
         conn = db()
         try:

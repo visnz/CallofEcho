@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}字段合并 · 声海回廊{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">样例卡 · 字段管理</span>
+    <h1>字段合并</h1>
+    <p class="lead">把意思相近的字段并成一个，比如「角色动作」和「角色姿势」。先选字段，再看会影响哪些卡，最后选合并方式。每张卡会多出一个新版本，可从版本历史回看。</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-secondary" href="/cards/{{ sample_card_id }}">
+      <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回样例卡
+    </a>
+  </div>
+</div>
+
+{% if done %}
+<div class="notice ok" role="status">
+  <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+  <div><strong>合并完成</strong><p>已更新 {{ done }} 张卡，各自产生了一个新版本。</p></div>
+</div>
+{% endif %}
+{% if error %}
+<div class="notice error" role="alert">
+  <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+  <div><strong>无法继续</strong><p>{{ error }}</p></div>
+</div>
+{% endif %}
+
+<form class="panel merge-pick" method="get" action="/fields/merge">
+  <div class="panel-head">
+    <div>
+      <div class="panel-title">1 · 选择要合并的字段</div>
+      <p class="panel-sub">勾选至少两个字段，并在「保留」一栏选定合并后沿用哪个名字。回收站里的卡和样例卡不参与。</p>
+    </div>
+  </div>
+  {% for title, kind in [('固定字段', 'core'), ('自定义字段标签', 'custom')] %}
+  {% set rows = catalog | selectattr('kind', 'equalto', kind) | list %}
+  {% if rows %}
+  <h2 class="sheet-h">{{ title }}</h2>
+  <div class="merge-list">
+    {% for it in rows %}
+    <div class="merge-row {% if it.count == 0 %}is-empty{% endif %}">
+      <label class="merge-check">
+        <input type="checkbox" name="src" value="{{ it.ref }}" {% if it.ref in sources %}checked{% endif %}>
+        <span>{{ it.label }}</span>
+      </label>
+      <span class="merge-count">{{ it.count }} 张卡有内容</span>
+      <label class="merge-keep">
+        <input type="radio" name="target" value="{{ it.ref }}" {% if it.ref == target %}checked{% endif %}>
+        <span>保留</span>
+      </label>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% endfor %}
+  <div class="form-foot">
+    <button class="btn btn-primary" type="submit">查看影响范围</button>
+  </div>
+</form>
+
+{% if preview is not none %}
+<form class="panel" method="post" action="/fields/merge/apply">
+  {% for s in sources %}<input type="hidden" name="src" value="{{ s }}">{% endfor %}
+  <input type="hidden" name="target" value="{{ target }}">
+  <div class="panel-head">
+    <div>
+      <div class="panel-title">2 · 受影响的卡 <span class="count">{{ preview|length }}</span></div>
+      <p class="panel-sub">合并后沿用「{{ target_label }}」。内容不同的会带原字段名分段保留，内容相同的只留一份；其余所选字段会被清空。</p>
+    </div>
+  </div>
+  {% if preview %}
+  <div class="merge-cards">
+    {% for it in preview %}
+    <label class="merge-card">
+      <input type="checkbox" name="card_ids" value="{{ it.card_id }}" checked>
+      <div class="merge-card-body">
+        <div class="merge-card-name">{{ it.name }}</div>
+        <ul class="merge-parts">
+          {% for label, value in it.parts %}
+          <li><b>{{ label }}</b><span>{{ value }}</span></li>
+          {% endfor %}
+        </ul>
+        <div class="merge-result"><b>简单合并结果</b><pre>{{ it.merged }}</pre></div>
+      </div>
+    </label>
+    {% endfor %}
+  </div>
+  <div class="form-foot">
+    <button class="btn btn-primary" type="submit" name="mode" value="simple">简单合并</button>
+    <button class="btn btn-secondary" type="submit" name="mode" value="ai"
+            title="AI 接口尚未接入，点击会提示未配置">AI 合并</button>
+    <span class="muted">AI 合并的接口位已预留，接入前会提示未配置，不会改动任何卡。</span>
+  </div>
+  {% else %}
+  <p class="muted">没有任何卡在使用这些字段，无需合并。</p>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}

@@ -1,16 +1,57 @@
 {% extends "base.html" %}
 {% block title %}设置 · 声海回廊{% endblock %}
 {% block content %}
-<div style="max-width:900px;margin:auto">
-  <div class="panel">
-    <h2>全局设置</h2>
-    <table>
-      <tr><th style="width:140px">运行监控</th><td><a href="/monitor">实时状态、存储、请求日志 →</a></td></tr>
-      <tr><th>声优图谱对接</th><td><a href="/settings/integration">连通性与口令状态 →</a></td></tr>
-      <tr><th>图谱导入</th><td><a href="/import/seiyuu">浏览图谱角色并导入快照 →</a> <span class="muted">（次要入口）</span></td></tr>
-      <tr><th>备份</th><td class="muted">CLI：backup export / verify / restore，见 README</td></tr>
-      <tr><th>版本</th><td class="muted">应用 {{ version }}</td></tr>
-    </table>
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Settings</span>
+    <h1>全局设置</h1>
+    <p class="lead">监控、图谱对接与数据维护都集中在这里。人设卡与模组卡的日常操作留在各自的标签页内。</p>
   </div>
+  <span class="count">v{{ version }}</span>
+</div>
+
+<div class="settings-grid">
+  <a class="set-card" href="/monitor">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
+    <h3>运行监控</h3>
+    <p>服务版本、存储占用、图谱连通性与最近请求日志。</p>
+    <span class="go">查看实时状态<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></span>
+  </a>
+
+  <a class="set-card" href="/settings/integration">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+    <h3>声优图谱对接</h3>
+    <p>检查图谱地址与口令是否就绪，查看当前连通状态。</p>
+    <span class="go">检查连通性<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></span>
+  </a>
+
+  <a class="set-card" href="/import/seiyuu">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg></span>
+    <h3>图谱导入</h3>
+    <p>浏览图谱里的角色，按快照导入为站内人设卡。次要入口。</p>
+    <span class="go">浏览图谱角色<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></span>
+  </a>
+
+  <div class="set-card">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-database"></use></svg></span>
+    <h3>数据与备份</h3>
+    <p>通过 CLI 导出、校验与恢复整套数据。导出目录必须不存在。</p>
+    <pre>python -m soundsea backup export --out backups\snapshot</pre>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <div class="panel-title">
+      <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>关于
+    </div>
+    <span class="panel-sub">本地优先 · 单机运行</span>
+  </div>
+  <dl class="kv">
+    <dt>应用版本</dt><dd>{{ version }}</dd>
+    <dt>数据模型</dt><dd>通用模型 soundsea_card · garden_module</dd>
+    <dt>备份命令</dt><dd class="mono">python -m soundsea backup export --out &lt;目录&gt;</dd>
+    <dt>校验 / 恢复</dt><dd class="mono">python -m soundsea backup verify --archive &lt;目录&gt;</dd>
+  </dl>
 </div>
 {% endblock %}

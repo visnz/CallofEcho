@@ -1,47 +1,99 @@
 {% extends "base.html" %}
-{% block title %}{{ '编辑' if card else '新建' }}卡片 · 声海回廊{% endblock %}
+{% block title %}{{ '编辑 ' + card.name if card else '新建卡片' }} · 声海回廊{% endblock %}
 {% block content %}
-<div class="panel" style="max-width:900px;margin:auto">
-  <h2>{{ '编辑：' + card.name if card else '新建卡片' }}</h2>
-  <div class="row" style="margin-bottom:.8rem">
-    <button type="button" class="secondary" id="tab-page" onclick="setMode('page')">页面模式</button>
-    <button type="button" class="secondary" id="tab-json" onclick="setMode('json')">JSON 原格式</button>
+{% set action = '/cards/' + card.card_id + '/edit' if card else '/cards' %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">{{ '人设卡 · 编辑' if card else '人设卡 · 新建' }}</span>
+    <h1>{{ '编辑：' + card.name if card else '新建卡片' }}</h1>
+    <p class="lead">页面模式按字段填写；也可以切到 JSON 原格式，直接粘贴通用模型 soundsea_card。</p>
   </div>
-  <form method="post" action="{{ '/cards/' + card.card_id + '/edit' if card else '/cards' }}" id="form-page">
-    {% for key, label in page_fields %}
-    <label>{{ label }}
-      {% if key in wide_fields %}
-      <textarea name="{{ key }}" rows="4">{{ payload.get(key, '') }}</textarea>
-      {% else %}
-      <input type="text" name="{{ key }}" value="{{ payload.get(key, '') }}">
-      {% endif %}
-    </label>
+  <a class="btn btn-secondary" href="{{ '/cards/' + card.card_id if card else '/cards' }}">
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回
+  </a>
+</div>
+
+<div class="stack" data-tab-scope style="max-width:980px">
+  <div class="editor-bar">
+    <div class="editor-id">
+      <span class="live">{{ '编辑中' if card else '新建' }}</span>
+      <span class="editor-title">{{ card.name if card else '未命名卡片' }}</span>
+      <span class="dirty-dot" data-dirty-flag hidden>有未保存修改</span>
+    </div>
+    <div class="seg" data-tabs role="tablist" aria-label="编辑器模式">
+      <button type="button" data-tab="page" class="is-on">页面模式</button>
+      <button type="button" data-tab="json">JSON 原格式</button>
+    </div>
+    <button class="btn btn-primary btn-sm" type="submit" form="form-page" data-show-on-tab="page">
+      <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>{{ '保存为新版本' if card else '创建卡片' }}
+    </button>
+    <button class="btn btn-primary btn-sm" type="submit" form="form-json" data-show-on-tab="json" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>{{ '保存为新版本' if card else '创建卡片' }}
+    </button>
+  </div>
+
+  <form id="form-page" data-pane="page" data-dirty method="post" action="{{ action }}">
+    {% for group_title, fields in page_groups %}
+    <fieldset class="fieldset">
+      <legend>{{ group_title }}</legend>
+      <div class="form-grid">
+        {% for key, label in fields %}
+        <label class="field {% if key in wide_fields %}span-2{% endif %}">{{ label }}
+          {% if key in wide_fields %}
+          <textarea name="{{ key }}" rows="{{ 7 if key == 'description' else 4 }}">{{ payload.get(key, '') }}</textarea>
+          {% else %}
+          <input type="text" name="{{ key }}" value="{{ payload.get(key, '') }}"
+                 {% if key == 'name' %}required placeholder="角色名"{% endif %}>
+          {% endif %}
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
     {% endfor %}
-    <label>备选开场（用单独一行 --- 分隔多个）</label>
-    <textarea name="alternate_greetings" rows="4">{{ (payload.alternate_greetings or []) | join('\n---\n') }}</textarea>
-    <label>标签（逗号分隔）</label>
-    <input type="text" name="tags" value="{{ (payload.tags or []) | join(', ') }}">
-    <label>自定义字段（JSON 数组，最多 12 项 [{"label":"","value":""}]）</label>
-    <textarea name="custom_fields_json" rows="4" class="mono">{{ payload.custom_fields | tojson(indent=2) if payload.custom_fields else '' }}</textarea>
-    <input type="hidden" name="change_note" value="">
-    <button type="submit" class="primary">保存（生成新 revision）</button>
+
+    <fieldset class="fieldset">
+      <legend>标签与扩展</legend>
+      <div class="form-grid">
+        <label class="field">标签（逗号分隔）
+          <input type="text" name="tags" value="{{ (payload.tags or []) | join(', ') }}"
+                 placeholder="例如：日常, 治愈, 雨">
+        </label>
+        <label class="field">修订说明
+          <input type="text" name="change_note" value="" placeholder="这次改了什么？（可留空）">
+        </label>
+        <label class="field span-2">备选开场（用单独一行 <code>---</code> 分隔多个）
+          <textarea name="alternate_greetings" rows="5">{{ (payload.alternate_greetings or []) | join('\n---\n') }}</textarea>
+        </label>
+        <label class="field span-2">自定义字段（JSON 数组，最多 12 项）
+          <textarea name="custom_fields_json" rows="5" class="mono" spellcheck="false"
+                    placeholder='[{"label": "口头禅", "value": "……嗯。"}]'>{{ payload.custom_fields | tojson(indent=2) if payload.custom_fields else '' }}</textarea>
+        </label>
+      </div>
+      <div class="form-foot">
+        <button class="btn btn-primary" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>{{ '保存为新版本' if card else '创建卡片' }}
+        </button>
+        <a class="btn btn-secondary" href="{{ '/cards/' + card.card_id if card else '/cards' }}">取消</a>
+      </div>
+    </fieldset>
   </form>
-  <form method="post" action="{{ '/cards/' + card.card_id + '/edit' if card else '/cards' }}" id="form-json" hidden>
-    <label>payload JSON（通用模型 soundsea_card）</label>
-    <textarea name="payload_json" rows="22" class="mono">{{ payload | tojson(indent=2) }}</textarea>
-    <label>变更说明</label>
-    <input type="text" name="change_note">
-    <button type="submit" class="primary">保存（生成新 revision）</button>
+
+  <form id="form-json" data-pane="json" data-dirty method="post" action="{{ action }}" hidden>
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">payload JSON</div>
+          <p class="panel-sub">通用模型 soundsea_card；字段结构不合法时保存会被拒绝。</p>
+        </div>
+      </div>
+      <textarea name="payload_json" rows="26" class="mono" spellcheck="false">{{ payload | tojson(indent=2) }}</textarea>
+      <div class="form-foot">
+        <button class="btn btn-primary" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>{{ '保存为新版本' if card else '创建卡片' }}
+        </button>
+        <a class="btn btn-secondary" href="{{ '/cards/' + card.card_id if card else '/cards' }}">取消</a>
+      </div>
+    </div>
   </form>
 </div>
-<script>
-function setMode(m){
-  document.getElementById('form-page').hidden = (m==='json');
-  document.getElementById('form-json').hidden = (m==='page');
-  document.getElementById('tab-page').className = m==='page' ? 'primary' : 'secondary';
-  document.getElementById('tab-json').className = m==='json' ? 'primary' : 'secondary';
-}
-setMode('page');
-</script>
-<style>.mono{font-family:"IBM Plex Mono",Consolas,monospace;font-size:.88rem}</style>
 {% endblock %}

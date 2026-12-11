@@ -63,6 +63,9 @@ def get_card(conn: sqlite3.Connection, card_id: str) -> dict | None:
     return card
 
 
+UNGROUPED = "__none__"  # 分组筛选的哨兵值：只列出没有分组的卡
+
+
 def list_cards(conn: sqlite3.Connection, q: str = "", source_type: str = "",
                group: str = "", trash: bool = False) -> list[dict]:
     """列表：置顶优先，回收站隔离。为上百张卡的规模设计。"""
@@ -77,21 +80,69 @@ def list_cards(conn: sqlite3.Connection, q: str = "", source_type: str = "",
     if source_type:
         sql += " AND source_type=?"
         params.append(source_type)
-    if group:
-        sql += " AND group_name=?"
-        params.append(group)
-    sql += " ORDER BY pinned DESC, updated_at DESC"
+    if group == UNGROUPED:
+        # 样例卡不属于任何分组，只在「全部」里出现
+        sql += " AND TRIM(COALESCE(group_name, '')) = '' AND card_id != ?"
+        params.append(SAMPLE_CARD_ID)
+    elif group:
+        sql += " AND TRIM(group_name) = ?"
+        params.append(group.strip())
+    sql += " ORDER BY (card_id=?) DESC, pinned DESC, updated_at DESC"
+    params.append(SAMPLE_CARD_ID)
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+# ---------------------------------------------------------------- 样例卡
+
+SAMPLE_CARD_ID = "card-sample"
+
+
+def ensure_sample_card(conn: sqlite3.Connection, make_payload) -> bool:
+    """样例卡不存在就建一张（永远置顶、不可编辑/删除）。返回是否新建。"""
+    if conn.execute("SELECT 1 FROM cards WHERE card_id=?", (SAMPLE_CARD_ID,)).fetchone():
+        return False
+    payload = make_payload()
+    now = utcnow()
+    conn.execute(
+        "INSERT INTO cards(card_id, name, nickname, source_type, pinned, current_revision,"
+        " created_at, updated_at) VALUES (?,?,?,?,1,1,?,?)",
+        (SAMPLE_CARD_ID, "范例卡", "复制后可修改", "manual", now, now),
+    )
+    conn.execute(
+        "INSERT INTO card_revisions(card_id, revision, payload_json, created_at, change_note)"
+        " VALUES (?,?,?,?,?)",
+        (SAMPLE_CARD_ID, 1, json.dumps(payload, ensure_ascii=False), now, "创建样例卡"),
+    )
+    conn.commit()
+    return True
+
+
+def refresh_sample_card(conn: sqlite3.Connection, payload: dict) -> int:
+    """按当前通用模型重新生成样例内容，写成新 revision；顺带保证它未被删除、仍置顶。"""
+    conn.execute("UPDATE cards SET deleted_at=NULL, pinned=1 WHERE card_id=?", (SAMPLE_CARD_ID,))
+    return update_card(conn, SAMPLE_CARD_ID, payload, "范例卡", "复制后可修改", "更新字段")
 
 
 def list_groups(conn: sqlite3.Connection) -> list[str]:
     return [
-        r["group_name"]
+        r["g"]
         for r in conn.execute(
-            "SELECT DISTINCT group_name FROM cards WHERE deleted_at IS NULL"
-            " AND group_name IS NOT NULL AND group_name != '' ORDER BY group_name"
+            "SELECT DISTINCT TRIM(group_name) AS g FROM cards WHERE deleted_at IS NULL"
+            " AND TRIM(COALESCE(group_name, '')) != '' ORDER BY g"
         ).fetchall()
     ]
+
+
+def group_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """各分组卡数（不含回收站与样例卡）。键 UNGROUPED 为未分组，'' 为全部。"""
+    out: dict[str, int] = {"": 0, UNGROUPED: 0}
+    for r in conn.execute(
+        "SELECT TRIM(COALESCE(group_name, '')) AS g, COUNT(*) AS n FROM cards"
+        " WHERE deleted_at IS NULL AND card_id != ? GROUP BY g", (SAMPLE_CARD_ID,)
+    ).fetchall():
+        out[r["g"] or UNGROUPED] = out.get(r["g"] or UNGROUPED, 0) + r["n"]
+        out[""] += r["n"]
+    return out
 
 
 def set_pinned(conn: sqlite3.Connection, card_id: str, pinned: bool) -> None:
@@ -100,6 +151,7 @@ def set_pinned(conn: sqlite3.Connection, card_id: str, pinned: bool) -> None:
 
 
 def set_group(conn: sqlite3.Connection, card_id: str, group: str | None) -> None:
+    group = (group or "").strip()
     conn.execute("UPDATE cards SET group_name=? WHERE card_id=?", (group or None, card_id))
     conn.commit()
 

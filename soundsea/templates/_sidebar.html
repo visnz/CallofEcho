@@ -1,59 +1,154 @@
-{# 左列：全部管理功能 —— 检索、分组、列表，以及卡片操作、新建、导入、回收站 #}
-<aside class="picker">
-  <form method="get" action="{{ '/cards/' + card.card_id if card else '/cards' }}">
-    <input type="text" name="q" value="{{ q }}" placeholder="检索名字 / 昵称…">
-  </form>
+{# 左列：检索、分组、卡片列表与全部管理操作 #}
+<aside class="rail" aria-label="卡片管理">
+  <div class="rail-head">
+    <div class="rail-title">
+      <span class="eyebrow">人设卡</span>
+      <span class="count">{{ sidebar_cards|length }}</span>
+      <a class="btn btn-primary btn-sm rail-new" href="/cards/new">
+        <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新建
+      </a>
+    </div>
 
-  <div class="picker-label">分组</div>
-  <div>
-    <a class="pill {% if not group %}active{% endif %}" href="/cards{{ '?trash=1' if trash }}">全部</a>
-    {% for g in groups %}
-    <a class="pill {% if group==g %}active{% endif %}" href="/cards?group={{ g }}">{{ g }}</a>
+    <form class="search" method="get" action="{{ '/cards/' + card.card_id if card else '/cards' }}">
+      <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+      <input type="search" name="q" value="{{ q }}" placeholder="检索名字 / 昵称" autocomplete="off"
+             aria-label="检索卡片" data-filter-input="rail-list">
+      <kbd>/</kbd>
+      {% if trash %}<input type="hidden" name="trash" value="1">{% endif %}
+      {% if group %}<input type="hidden" name="group" value="{{ group }}">{% endif %}
+    </form>
+
+    {% set gc = group_counts or {} %}
+    {% set keep = ('&trash=1' if trash else '') ~ ('&q=' ~ (q|urlencode) if q else '') %}
+    <div class="pills" aria-label="分组筛选">
+      <a class="chip {% if not group %}is-active{% endif %}"
+         href="/cards?{{ keep[1:] }}">全部{% if not trash %}<span class="chip-n">{{ gc.get('', 0) }}</span>{% endif %}</a>
+      <a class="chip {% if group == ungrouped %}is-active{% endif %}"
+         href="/cards?group={{ ungrouped }}{{ keep }}">未分组{% if not trash %}<span class="chip-n">{{ gc.get(ungrouped, 0) }}</span>{% endif %}</a>
+      {% for g in groups %}
+      <a class="chip {% if group == g %}is-active{% endif %}"
+         href="/cards?group={{ g|urlencode }}{{ keep }}">{{ g }}{% if not trash %}<span class="chip-n">{{ gc.get(g, 0) }}</span>{% endif %}</a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="rail-list" id="rail-list" aria-label="{{ '回收站' if trash else '卡片列表' }}">
+    {% if trash %}
+    <p class="rail-label" style="margin:0 6px 4px">回收站</p>
+    {% endif %}
+    {% for c in sidebar_cards %}
+    <a class="rail-item {% if card and card.card_id == c.card_id %}is-current{% endif %}"
+       href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}" data-filter-item
+       data-search="{{ c.name }} {{ c.nickname or '' }}">
+      <span class="name">{{ c.name }}</span>
+      {% if c.card_id == sample_card_id %}<span class="tag">范例</span>
+      {% elif c.nickname %}<span class="nick">{{ c.nickname }}</span>{% endif %}
+      {% if c.pinned %}
+      <span class="pin" title="已置顶"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg></span>
+      {% endif %}
+    </a>
+    {% else %}
+    <p class="rail-empty" data-filter-empty hidden>没有匹配「{{ q }}」的卡片。</p>
+    <p class="rail-empty">{{ '回收站是空的。' if trash else '还没有卡片。从上方新建，或在下方导入。' }}</p>
     {% endfor %}
   </div>
 
-  <div class="picker-label">{{ '回收站' if trash else '卡片' }}（{{ sidebar_cards|length }}）</div>
-  <div class="list">
-    {% for c in sidebar_cards %}
-    <a class="side-card {% if card and card.card_id==c.card_id %}current{% endif %}" href="/cards/{{ c.card_id }}">
-      {% if c.pinned %}<span class="pin-mark">📌</span>{% endif %}{{ c.name }}
-      {% if c.nickname %}<span class="nick">（{{ c.nickname }}）</span>{% endif %}
-    </a>
-    {% else %}<div class="muted">{{ '回收站为空' if trash else '还没有卡片' }}</div>{% endfor %}
-  </div>
+  <div class="rail-actions">
+    <details class="mini-details">
+      <summary>
+        <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>导入卡片
+        <svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+      </summary>
+      <div class="body">
+        <form method="post" action="/import/card" enctype="multipart/form-data" style="display:grid;gap:7px">
+          <select name="kind" aria-label="导入格式">
+            <option value="v3">V3 角色卡</option>
+            <option value="framework">框架 JSON（AI 回填）</option>
+          </select>
+          <input type="file" name="file" accept=".json" required aria-label="选择文件">
+          <button type="submit" class="btn btn-secondary btn-sm">解析并预览</button>
+        </form>
+        <a class="rail-link" href="/cards/framework.json">
+          <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>下载框架 JSON（交给 AI 回填）
+        </a>
+        <a class="rail-link" href="/cards/sample.json">
+          <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>下载带引导的样例 JSON
+        </a>
+      </div>
+    </details>
 
-  <div class="manage">
-    <a class="btn primary" href="/cards/new">＋ 新建卡片</a>
     {% if card %}
       {% if card.deleted_at %}
-      <form method="post" action="/cards/{{ card.card_id }}/restore"><button class="btn primary" type="submit">♻ 恢复此卡</button></form>
+      <form method="post" action="/cards/{{ card.card_id }}/restore">
+        <button class="btn btn-primary btn-block" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-restore"></use></svg>恢复此卡
+        </button>
+      </form>
+      {% elif card.card_id == sample_card_id %}
+      <form method="post" action="/cards/{{ card.card_id }}/sample/refresh">
+        <button class="btn btn-primary btn-block" type="submit"
+                title="按当前通用模型的全部字段重新生成样例内容">
+          <svg class="icon" aria-hidden="true"><use href="#i-restore"></use></svg>更新字段
+        </button>
+      </form>
+      <div class="tile-grid">
+        <a class="tile" href="/cards/sample.json" title="带写作引导的框架 JSON，可交给 agent 填写">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>样例 JSON
+        </a>
+        <form method="post" action="/cards/{{ card.card_id }}/clone">
+          <button class="tile" type="submit" title="复制一张可修改的卡">
+            <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>克隆来编辑
+          </button>
+        </form>
+        <a class="tile" href="/fields/merge" title="合并意思相近的字段，先预览受影响的卡">
+          <svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>字段合并
+        </a>
+      </div>
       {% else %}
-      <a class="btn secondary" href="{{ '/cards/' + card.card_id + ('' if edit else '?edit=1') }}">{{ '关闭编辑模式' if edit else '✏️ 打开编辑模式' }}</a>
-      <form method="post" action="/cards/{{ card.card_id }}/clone"><button class="btn secondary" type="submit">⧉ 克隆此卡（含词条图片）</button></form>
-      <form method="post" action="/cards/{{ card.card_id }}/pin">
-        <input type="hidden" name="pinned" value="{{ 'false' if card.pinned else 'true' }}">
-        <button class="btn secondary" type="submit">{{ '📌 取消置顶' if card.pinned else '📌 置顶' }}</button>
-      </form>
-      <form method="post" action="/cards/{{ card.card_id }}/group" class="inline">
-        <input type="text" name="group_name" value="{{ card.group_name or '' }}" placeholder="分组名" list="group-names">
+      <a class="btn {{ 'btn-secondary' if edit else 'btn-primary' }} btn-block"
+         href="/cards/{{ card.card_id }}{{ '' if edit else '?edit=1' }}" data-edit-toggle>
+        <svg class="icon" aria-hidden="true"><use href="{{ '#i-x' if edit else '#i-edit' }}"></use></svg>
+        <span data-edit-label>{{ '关闭编辑模式' if edit else '打开编辑模式' }}</span>
+      </a>
+
+      <div class="tile-grid">
+        <form method="post" action="/cards/{{ card.card_id }}/clone">
+          <button class="tile" type="submit" title="克隆一张卡，连同词条与图片">
+            <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>克隆
+          </button>
+        </form>
+        <form method="post" action="/cards/{{ card.card_id }}/pin">
+          <input type="hidden" name="pinned" value="{{ 'false' if card.pinned else 'true' }}">
+          <button class="tile {% if card.pinned %}is-on{% endif %}" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg>{{ '取消置顶' if card.pinned else '置顶' }}
+          </button>
+        </form>
+        <a class="tile" href="/cards/{{ card.card_id }}/export">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出
+        </a>
+        <form method="post" action="/cards/{{ card.card_id }}/delete"
+              onsubmit="return confirm('把「{{ card.name }}」移入回收站？之后可以恢复。')">
+          <button class="tile tile-danger" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>回收站
+          </button>
+        </form>
+      </div>
+
+      <form class="group-row" method="post" action="/cards/{{ card.card_id }}/group">
+        <input type="text" name="group_name" value="{{ card.group_name or '' }}"
+               placeholder="分组名" list="group-names" aria-label="设置分组">
         <datalist id="group-names">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
-        <button class="btn secondary" type="submit">设分组</button>
+        <button class="btn btn-secondary btn-sm" type="submit">设分组</button>
       </form>
-      <a class="btn secondary" href="/cards/{{ card.card_id }}/export">⤓ 导出（V3 / md / zip）</a>
-      <form method="post" action="/cards/{{ card.card_id }}/delete"><button class="btn danger" type="submit">🗑 移入回收站</button></form>
       {% endif %}
     {% endif %}
-    <a class="btn secondary" href="/cards/framework.json">⤓ 下载框架 JSON</a>
-    <a class="btn secondary" href="{{ '/cards' if trash else '/cards?trash=1' }}">{{ '← 返回卡片列表' if trash else '🗑 回收站' }}</a>
 
-    <div class="picker-label">导入（先预览后入库）</div>
-    <form method="post" action="/import/card" enctype="multipart/form-data" style="display:grid;gap:.3rem">
-      <select name="kind">
-        <option value="v3">V3 角色卡</option>
-        <option value="framework">框架 JSON（AI 回填）</option>
-      </select>
-      <input type="file" name="file" accept=".json" required>
-      <button type="submit" class="btn secondary">解析并预览</button>
-    </form>
+    <div class="rail-links">
+      <a class="rail-link" href="{{ '/cards' if trash else '/cards?trash=1' }}">
+        <svg class="icon" aria-hidden="true"><use href="{{ '#i-arrow-left' if trash else '#i-archive' }}"></use></svg>
+        {{ '返回卡片列表' if trash else '回收站' }}
+      </a>
+      <span class="rail-link" style="pointer-events:none">共 {{ sidebar_cards|length }} 张</span>
+    </div>
   </div>
 </aside>

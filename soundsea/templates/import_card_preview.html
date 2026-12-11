@@ -1,19 +1,59 @@
 {% extends "base.html" %}
 {% block title %}导入预览 · 声海回廊{% endblock %}
 {% block content %}
-<div class="panel" style="max-width:900px;margin:auto">
-  <h2>导入预览：{{ summary.name or '未命名' }}（{{ summary.kind }}）</h2>
-  <p class="muted">文件 {{ filename }}。确认后将创建新卡。</p>
-  <table>
-    <tr><th>字段</th><th>内容预览</th></tr>
-    {% for key in ['name','nickname','species','identity','appearance','background','personality','speech_style','description','scenario','first_mes','player_relationship'] %}
-    {% if payload.get(key) %}<tr><th style="width:110px">{{ key }}</th><td style="white-space:pre-wrap">{{ payload[key][:200] }}</td></tr>{% endif %}
-    {% endfor %}
-  </table>
-  <form method="post" action="/import/card/confirm">
-    <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit" class="primary">明确确认，保存导入</button>
-    <a class="btn secondary" href="/cards">取消</a>
-  </form>
+<div class="page-head">
+  <div>
+    <span class="eyebrow">人设卡 · 导入预览</span>
+    <h1>{{ summary.name or '未命名角色' }}</h1>
+    <p class="lead">来自 {{ summary.kind }} · 文件 {{ filename }}。确认后才写入数据库，现在取消不会产生任何卡片。</p>
+  </div>
+  <a class="btn btn-secondary" href="/cards">
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回列表
+  </a>
+</div>
+
+<div class="preview-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">解析结果</div>
+      <span class="tag sea">{{ summary.kind }}</span>
+    </div>
+    <dl>
+      {% for key, label in [
+        ('name','名字'),('nickname','昵称'),('species','种族'),('identity','身份'),
+        ('appearance','外貌'),('background','背景'),('personality','性格'),
+        ('speech_style','说话方式'),('description','人设正文'),('scenario','情境'),
+        ('first_mes','开场'),('player_relationship','与玩家初始关系')
+      ] %}
+      {% if payload.get(key) %}
+      <div class="preview-field">
+        <dt>{{ label }}</dt>
+        <dd>{{ payload[key][:400] }}{% if payload[key]|length > 400 %}…{% endif %}</dd>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </dl>
+  </div>
+
+  <aside class="preview-side">
+    <div>
+      <span class="eyebrow">待导入</span>
+      <h2 style="margin:6px 0 4px;font-size:1.15rem">{{ summary.name or '未命名角色' }}</h2>
+      <p class="panel-sub" style="margin:0">{{ summary.kind }}</p>
+    </div>
+    <dl class="facts" style="grid-template-columns:1fr">
+      <div class="fact"><dt>标签</dt><dd>{{ (payload.tags or [])|length }} 个</dd></div>
+      <div class="fact"><dt>备选开场</dt><dd>{{ (payload.alternate_greetings or [])|length }} 段</dd></div>
+      <div class="fact"><dt>自定义字段</dt><dd>{{ (payload.custom_fields or [])|length }} 项</dd></div>
+    </dl>
+    <form method="post" action="/import/card/confirm">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="btn btn-primary btn-block" type="submit">
+        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>明确确认，保存导入
+      </button>
+    </form>
+    <a class="btn btn-secondary btn-block" href="/cards">取消</a>
+    <p class="panel-sub" style="margin:0">确认令牌一次性使用；重复提交不会创建第二张卡。</p>
+  </aside>
 </div>
 {% endblock %}

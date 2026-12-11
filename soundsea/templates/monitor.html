@@ -1,61 +1,141 @@
 {% extends "base.html" %}
-{% block title %}监控 · 声海回廊{% endblock %}
+{% block title %}运行监控 · 声海回廊{% endblock %}
 {% block content %}
-<div class="panel">
-  <h2>运行监控 <span class="muted" id="tick">连接中…</span></h2>
-  <table>
-    <tr><th>版本</th><td id="ver">-</td></tr>
-    <tr><th>数据格式版本</th><td id="dver">-</td></tr>
-    <tr><th>运行时长</th><td id="uptime">-</td></tr>
-    <tr><th>进程</th><td id="proc">-</td></tr>
-    <tr><th>图谱对接</th><td id="seiyuu">-</td></tr>
-  </table>
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Monitor</span>
+    <h1>运行监控</h1>
+    <p class="lead">每 3 秒轮询一次 /api/status。版本、存储、数据量与请求日志都来自本机进程，不经过外部服务。</p>
+  </div>
+  <span class="live" id="tick">连接中…</span>
 </div>
-<div class="panel">
-  <h2>存储</h2>
-  <table id="storage"></table>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="k">应用版本</div>
+    <div class="v" id="ver">–</div>
+    <div class="s">声海回廊 · 本地实例</div>
+  </div>
+  <div class="kpi">
+    <div class="k">数据格式</div>
+    <div class="v" id="dver">–</div>
+    <div class="s">data_version</div>
+  </div>
+  <div class="kpi">
+    <div class="k">运行时长</div>
+    <div class="v" id="uptime">–</div>
+    <div class="s">自进程启动</div>
+  </div>
+  <div class="kpi">
+    <div class="k">进程</div>
+    <div class="v sm" id="proc">–</div>
+    <div class="s">pid · 常驻内存</div>
+  </div>
+  <div class="kpi">
+    <div class="k">图谱对接</div>
+    <div class="v sm" id="seiyuu">–</div>
+    <div class="s">声优图谱连通性</div>
+  </div>
 </div>
-<div class="panel">
-  <h2>数据量</h2>
-  <table id="counts"></table>
+
+<div class="grid-2">
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">存储</div>
+      <span class="panel-sub">数据库 · 附件 · 缓存</span>
+    </div>
+    <div class="table-wrap">
+      <table class="data" id="storage"><tbody></tbody></table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">数据量</div>
+      <span class="panel-sub">各表行数</span>
+    </div>
+    <div class="table-wrap">
+      <table class="data" id="counts"><tbody></tbody></table>
+    </div>
+  </div>
 </div>
+
 <div class="panel">
-  <h2>最近请求（30 条）</h2>
-  <table id="requests"><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr></table>
+  <div class="panel-head">
+    <div class="panel-title">最近请求 <span class="count">30 条</span></div>
+    <span class="panel-sub">含页面与 API</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data" id="requests">
+      <thead>
+        <tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
 </div>
+
 <script>
-function fmtBytes(b){ if(b<1024)return b+" B"; if(b<1048576)return (b/1024).toFixed(1)+" KiB"; return (b/1048576).toFixed(1)+" MiB"; }
-function fmtUptime(s){ const h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h>0 ? h+"h "+m+"m" : m+"m "+(s%60)+"s"; }
-async function tick(){
-  try{
-    const d = await (await fetch("/api/status")).json();
-    document.getElementById("tick").textContent = "已连接 · 每 3 秒刷新 · " + new Date().toLocaleTimeString();
-    document.getElementById("ver").textContent = d.app.version;
-    document.getElementById("dver").textContent = d.app.data_version;
-    document.getElementById("uptime").textContent = fmtUptime(d.app.uptime_s);
-    document.getElementById("proc").textContent = "pid " + d.process.pid + (d.process.rss_mb ? " · 内存 " + d.process.rss_mb + " MiB" : "");
-    document.getElementById("seiyuu").innerHTML = d.seiyuu.ok
-      ? '<span style="color:#2a6b3a">连通</span>'
-      : '<span style="color:#8a2a2a">' + d.seiyuu.kind + '</span> ' + (d.seiyuu.detail||"");
-    document.getElementById("storage").innerHTML =
-      "<tr><th>数据库</th><td>"+fmtBytes(d.storage.db_bytes)+"</td></tr>"+
-      "<tr><th>WAL</th><td>"+fmtBytes(d.storage.wal_bytes)+"</td></tr>"+
-      "<tr><th>附件</th><td>"+d.storage.assets.files+" 个 · "+fmtBytes(d.storage.assets.bytes)+"</td></tr>"+
-      "<tr><th>缓存</th><td>"+d.storage.cache.files+" 个 · "+fmtBytes(d.storage.cache.bytes)+"</td></tr>";
-    document.getElementById("counts").innerHTML =
-      Object.entries(d.counts).map(([k,v])=>"<tr><th>"+k+"</th><td>"+v+"</td></tr>").join("");
-    document.getElementById("requests").innerHTML =
-      "<tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr>"+
-      d.requests.map(r=>{
-        const color = r.status>=500?"#8a2a2a":(r.status>=400?"#8a5a00":"#2a6b3a");
-        return "<tr><td>"+r.ts+"</td><td>"+r.method+"</td><td>"+r.path+
-          (r.error?" <span class='muted'>"+r.error+"</span>":"")+
-          "</td><td style='color:"+color+"'>"+r.status+"</td><td>"+r.ms+" ms</td></tr>";
-      }).join("");
-  }catch(e){
-    document.getElementById("tick").textContent = "连接失败：" + e;
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+  function fmtBytes(b) {
+    b = Number(b) || 0;
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(1) + ' KiB';
+    return (b / 1048576).toFixed(1) + ' MiB';
   }
-}
-tick(); setInterval(tick, 3000);
+  function fmtUptime(s) {
+    s = Number(s) || 0;
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    if (d) return d + 'd ' + h + 'h';
+    if (h) return h + 'h ' + m + 'm';
+    return m + 'm ' + (s % 60) + 's';
+  }
+  const rows = (pairs) => pairs.map(([k, v]) => (
+    '<tr><td class="row-k">' + esc(k) + '</td><td>' + v + '</td></tr>'
+  )).join('');
+
+  async function tick() {
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' });
+      const d = await res.json();
+      $('tick').textContent = '已连接 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' 刷新';
+      $('tick').classList.remove('is-down');
+      $('ver').textContent = d.app.version;
+      $('dver').textContent = 'v' + d.app.data_version;
+      $('uptime').textContent = fmtUptime(d.app.uptime_s);
+      $('proc').textContent = 'pid ' + d.process.pid + (d.process.rss_mb ? ' · ' + d.process.rss_mb + ' MiB' : '');
+      $('seiyuu').innerHTML = d.seiyuu.ok
+        ? '<span class="status-ok">连通</span>'
+        : '<span class="status-bad">' + esc(d.seiyuu.kind || '失败') + '</span>';
+      $('seiyuu').title = d.seiyuu.detail || '';
+      $('storage').querySelector('tbody').innerHTML = rows([
+        ['数据库', fmtBytes(d.storage.db_bytes)],
+        ['WAL', fmtBytes(d.storage.wal_bytes)],
+        ['附件', d.storage.assets.files + ' 个 · ' + fmtBytes(d.storage.assets.bytes)],
+        ['缓存', d.storage.cache.files + ' 个 · ' + fmtBytes(d.storage.cache.bytes)]
+      ]);
+      $('counts').querySelector('tbody').innerHTML = rows(Object.entries(d.counts));
+      $('requests').querySelector('tbody').innerHTML = d.requests.map((r) => {
+        const cls = r.status >= 500 ? 's5' : (r.status >= 400 ? 's4' : '');
+        return '<tr><td class="num">' + esc(r.ts) + '</td>' +
+          '<td><span class="method">' + esc(r.method) + '</span></td>' +
+          '<td class="num">' + esc(r.path) +
+          (r.error ? ' <span class="muted">' + esc(r.error) + '</span>' : '') + '</td>' +
+          '<td><span class="status-code ' + cls + '">' + esc(r.status) + '</span></td>' +
+          '<td class="num">' + esc(r.ms) + ' ms</td></tr>';
+      }).join('');
+    } catch (e) {
+      $('tick').textContent = '连接失败 · ' + e;
+      $('tick').classList.add('is-down');
+    }
+  }
+
+  tick();
+  setInterval(tick, 3000);
+})();
 </script>
 {% endblock %}

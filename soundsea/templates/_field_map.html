@@ -1,0 +1,47 @@
+{# 字段目录：固定在右列下半部分，样式参照大纲侧栏。点一行跳到对应字段。
+   样例卡上被隐藏的字段会置灰。 #}
+{% set p = card.payload %}
+{% set is_sample = card.card_id == sample_card_id %}
+<nav class="toc" data-field-map aria-label="字段目录">
+  <div class="toc-head">
+    <span class="toc-title">字段目录</span>
+    <span class="toc-count" data-fm-count></span>
+  </div>
+  <div class="toc-body">
+    {% for group_title, fields in page_groups %}
+    <details class="toc-group" open>
+      <summary>{{ group_title }}</summary>
+      <div class="toc-items">
+        {% for key, label in fields %}
+        <button type="button" class="toc-item {% if not p.get(key) %}is-empty{% endif %}"
+                data-jump="f-{{ key }}" data-fm-field="{{ key }}">
+          <span class="toc-dot" aria-hidden="true"></span>
+          <span class="toc-label">{{ label }}</span>
+          {% if not is_sample and p.get(key) %}<span class="toc-peek">{{ p[key] | string | truncate(12, True, '…') }}</span>{% endif %}
+        </button>
+        {% endfor %}
+      </div>
+    </details>
+    {% endfor %}
+    <details class="toc-group" open>
+      <summary>标签与扩展</summary>
+      <div class="toc-items">
+        {% for key, label, val in [('tags', '标签', p.tags), ('alternate_greetings', '备选开场', p.alternate_greetings), ('custom_fields', '自定义字段', p.custom_fields)] %}
+        <button type="button" class="toc-item {% if not val %}is-empty{% endif %}"
+                data-jump="f-{{ key }}" data-fm-field="{{ key }}">
+          <span class="toc-dot" aria-hidden="true"></span>
+          <span class="toc-label">{{ label }}</span>
+          {% if val %}<span class="toc-peek">{{ val | length }} 项</span>{% endif %}
+        </button>
+        {% endfor %}
+        {% for key, label in [('character_book', '角色书'), ('life_form', '生命形态')] %}
+        <button type="button" class="toc-item {% if not p.get(key) %}is-empty{% endif %}" data-jump-json>
+          <span class="toc-dot" aria-hidden="true"></span>
+          <span class="toc-label">{{ label }}</span>
+          <span class="toc-peek">JSON</span>
+        </button>
+        {% endfor %}
+      </div>
+    </details>
+  </div>
+</nav>

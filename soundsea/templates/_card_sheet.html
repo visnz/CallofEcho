@@ -1,0 +1,124 @@
+{# 资料表单：阅读与编辑共用同一套带框布局。默认只读，点「编辑」原地解锁，不换页、不跳转。 #}
+{% set p = card.payload %}
+{% set is_sample = card.card_id == sample_card_id %}
+{% set locked = card.deleted_at or is_sample %}
+{% set editing = edit and not locked %}
+<div class="panel sheet-panel">
+  <div class="panel-head">
+    <div class="seg" data-tabs role="tablist" aria-label="查看模式">
+      <button type="button" data-tab="page" class="is-on">资料</button>
+      <button type="button" data-tab="json">JSON 原格式</button>
+    </div>
+    <div class="btn-row">
+      <span class="dirty-dot" data-dirty-flag hidden>有未保存修改</span>
+      {% if is_sample %}
+      <button type="button" class="btn btn-ghost btn-sm" data-unhide-all hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>显示已隐藏的 <b data-hidden-count>0</b> 项
+      </button>
+      {% endif %}
+      {% if not locked %}
+      <a class="btn btn-primary btn-sm" href="/cards/{{ card.card_id }}?edit=1" data-edit-start {% if editing %}hidden{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>编辑
+      </a>
+      <span class="btn-row" data-edit-on {% if not editing %}hidden{% endif %}>
+        <button class="btn btn-primary btn-sm" type="submit" form="form-page" data-show-on-tab="page">
+          <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>保存为新版本
+        </button>
+        <button class="btn btn-primary btn-sm" type="submit" form="form-json" data-show-on-tab="json" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>保存为新版本
+        </button>
+        <button class="btn btn-ghost btn-sm" type="button" data-edit-cancel>取消</button>
+      </span>
+      {% endif %}
+      <a class="btn btn-ghost btn-sm" href="{{ '/cards/sample.json' if is_sample else '/cards/' + card.card_id + '/export' }}">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>{{ '样例 JSON' if is_sample else '导出' }}
+      </a>
+    </div>
+  </div>
+
+  {% if is_sample %}
+  <p class="sheet-hint">
+    <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+    这是范例卡：每一栏里写的是「这一栏该写什么」。不需要关心的字段可以点右上角的眼睛隐藏。
+    想自己填写，点左侧「克隆来编辑」；「样例 JSON」可以交给别的 agent 填写后再导入。
+  </p>
+  {% endif %}
+
+  <form id="form-page" class="sheet" data-pane="page" data-dirty data-sheet
+        {% if editing %}data-editing{% endif %}
+        {% if is_sample %}data-hideable{% endif %}
+        method="post" action="/cards/{{ card.card_id }}/edit">
+    {% for group_title, fields in page_groups %}
+    <section class="sheet-group">
+      <h2 class="sheet-h">{{ group_title }}</h2>
+      <div class="form-grid">
+        {% for key, label in fields %}
+        {% set wide = key in wide_fields %}
+        <label class="field sheet-field {% if wide or key in full_fields %}span-2{% endif %}"
+               id="f-{{ key }}" data-field="{{ key }}">
+          <span class="field-label">{{ label }}
+            {% if is_sample %}
+            <button type="button" class="eye" data-hide-field="{{ key }}" title="隐藏这个字段" aria-label="隐藏{{ label }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+            </button>
+            {% endif %}
+          </span>
+          {% if wide %}
+          <textarea name="{{ key }}" rows="{{ 5 if key in ('description', 'background') else 3 }}"
+                    data-autosize placeholder="未填写" {% if not editing %}readonly{% endif %}>{{ p.get(key, '') }}</textarea>
+          {% else %}
+          <input type="text" name="{{ key }}" value="{{ p.get(key, '') }}"
+                 placeholder="未填写" {% if not editing %}readonly{% endif %}>
+          {% endif %}
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+    <section class="sheet-group">
+      <h2 class="sheet-h">标签与扩展</h2>
+      <div class="form-grid">
+        <label class="field sheet-field" id="f-tags" data-field="tags">
+          <span class="field-label">标签（逗号分隔）
+            {% if is_sample %}<button type="button" class="eye" data-hide-field="tags" title="隐藏这个字段" aria-label="隐藏标签"><svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg></button>{% endif %}
+          </span>
+          <input type="text" name="tags" value="{{ (p.tags or []) | join(', ') }}"
+                 placeholder="未填写，例如：日常, 治愈, 雨" {% if not editing %}readonly{% endif %}>
+        </label>
+        <label class="field sheet-field" data-edit-only {% if not editing %}hidden{% endif %}>
+          <span class="field-label">修订说明</span>
+          <input type="text" name="change_note" value="" placeholder="这次改了什么？（可留空）">
+        </label>
+        <label class="field sheet-field span-2" id="f-alternate_greetings" data-field="alternate_greetings">
+          <span class="field-label">备选开场<span class="hint">用单独一行 --- 分隔多段</span>
+            {% if is_sample %}<button type="button" class="eye" data-hide-field="alternate_greetings" title="隐藏这个字段" aria-label="隐藏备选开场"><svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg></button>{% endif %}
+          </span>
+          <textarea name="alternate_greetings" rows="3" data-autosize placeholder="未填写"
+                    {% if not editing %}readonly{% endif %}>{{ (p.alternate_greetings or []) | join('\n---\n') }}</textarea>
+        </label>
+        <label class="field sheet-field span-2" id="f-custom_fields" data-field="custom_fields">
+          <span class="field-label">自定义字段<span class="hint">JSON 数组，最多 12 项，每项 label + value</span>
+            {% if is_sample %}<button type="button" class="eye" data-hide-field="custom_fields" title="隐藏这个字段" aria-label="隐藏自定义字段"><svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg></button>{% endif %}
+          </span>
+          <textarea name="custom_fields_json" rows="3" class="mono" spellcheck="false" data-autosize
+                    placeholder='未填写，例如 [{"label": "口头禅", "value": "……嗯。"}]'
+                    {% if not editing %}readonly{% endif %}>{{ p.custom_fields | tojson(indent=2) if p.custom_fields else '' }}</textarea>
+        </label>
+      </div>
+    </section>
+  </form>
+
+  <div data-pane="json" hidden>
+    <div class="code-tools">
+      <button class="btn btn-secondary btn-sm" type="button" data-copy="#card-json">复制 JSON</button>
+    </div>
+    <pre class="code" id="card-json" data-read-only {% if editing %}hidden{% endif %}>{{ p | tojson(indent=2) }}</pre>
+    {% if not locked %}
+    <form id="form-json" data-dirty method="post" action="/cards/{{ card.card_id }}/edit"
+          data-edit-only {% if not editing %}hidden{% endif %}>
+      <p class="panel-sub" style="margin:0 0 8px">通用模型 soundsea_card。字段结构不合法时保存会被拒绝。</p>
+      <textarea name="payload_json" rows="26" class="mono" spellcheck="false">{{ p | tojson(indent=2) }}</textarea>
+    </form>
+    {% endif %}
+  </div>
+</div>

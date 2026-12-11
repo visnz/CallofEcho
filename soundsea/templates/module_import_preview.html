@@ -1,20 +1,83 @@
 {% extends "base.html" %}
 {% block title %}模组导入预览 · 声海回廊{% endblock %}
 {% block content %}
-<div class="panel" style="max-width:900px;margin:auto">
-  <h2>模组导入预览：{{ manifest.name }}</h2>
-  <p class="muted">文件 {{ filename }} · mod_id {{ manifest.mod_id }} · 版本 {{ manifest.version or '-' }}</p>
-  <table>
-    <tr><th style="width:120px">描述</th><td style="white-space:pre-wrap">{{ (manifest.description or '')[:300] }}</td></tr>
-    <tr><th>语言 / 叙事模式</th><td>{{ manifest.language or '-' }} / {{ manifest.narrative_mode or '-' }}</td></tr>
-    <tr><th>内嵌角色卡</th><td>{% for gid, w in raw.cards.items() %}{{ w.template.name }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
-    <tr><th>地点</th><td>{{ raw.module.locations | length }} 处</td></tr>
-  </table>
-  <p class="muted">确认后模组入库并保存原始内容；内嵌角色卡映射为通用卡（已有同 garden_card_id 的卡自动跳过）。</p>
-  <form method="post" action="/modules/import/confirm">
-    <input type="hidden" name="token" value="{{ token }}">
-    <button type="submit" class="primary">明确确认，保存导入</button>
-    <a class="btn secondary" href="/modules">取消</a>
-  </form>
+{% set cards_raw = raw.cards or {} %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">模组卡 · 导入预览</span>
+    <h1>{{ manifest.name }}</h1>
+    <p class="lead">文件 {{ filename }} · mod_id {{ manifest.mod_id }} · 版本 {{ manifest.version or '-' }}。确认后模组入库，内嵌角色卡映射为站内卡。</p>
+  </div>
+  <a class="btn btn-secondary" href="/modules">
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回模组
+  </a>
+</div>
+
+<div class="preview-grid">
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">manifest 预览</div>
+      <span class="tag sea">garden_module</span>
+    </div>
+    {% if manifest.description %}
+    <div class="preview-field">
+      <dt>描述</dt>
+      <dd>{{ manifest.description[:400] }}{% if manifest.description|length > 400 %}…{% endif %}</dd>
+    </div>
+    {% endif %}
+    <dl class="facts" style="margin-top:14px">
+      <div class="fact"><dt>语言</dt><dd>{{ manifest.language or '-' }}</dd></div>
+      <div class="fact"><dt>叙事模式</dt><dd>{{ manifest.narrative_mode or '-' }}</dd></div>
+      <div class="fact"><dt>内嵌角色</dt><dd>{{ cards_raw|length }} 张</dd></div>
+      <div class="fact"><dt>地点</dt><dd>{{ (raw.module.locations or [])|length }} 处</dd></div>
+    </dl>
+
+    {% if cards_raw %}
+    <section class="doc-section" style="margin-top:22px">
+      <h2 class="doc-h">内嵌角色卡 <span class="doc-note">{{ cards_raw|length }} 张</span></h2>
+      <div class="cast-grid">
+        {% for gid, wrapper in cards_raw.items() %}
+        {% set tpl = wrapper.get('template', {}) if wrapper is mapping else {} %}
+        <div class="cast-card">
+          <span class="cast-glyph" aria-hidden="true">{{ (tpl.get('name') or '?')[0] }}</span>
+          <span>
+            <span class="cast-name">{{ tpl.get('name') or '未命名' }}</span>
+            {% if tpl.get('nickname') %}<span class="cast-nick">{{ tpl.nickname }}</span>{% endif %}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% set opening = (raw.module.opening or {}).get('text') %}
+    {% if opening %}
+    <section class="doc-section" style="margin-top:22px">
+      <h2 class="doc-h">开场</h2>
+      <div class="voice">{{ opening[:500] }}{% if opening|length > 500 %}…{% endif %}</div>
+    </section>
+    {% endif %}
+  </div>
+
+  <aside class="preview-side">
+    <div>
+      <span class="eyebrow">待导入</span>
+      <h2 style="margin:6px 0 4px;font-size:1.15rem">{{ manifest.name }}</h2>
+      <p class="panel-sub" style="margin:0">rev 将从 1 开始</p>
+    </div>
+    <dl class="facts" style="grid-template-columns:1fr">
+      <div class="fact"><dt>角色卡</dt><dd>{{ cards_raw|length }} 张</dd></div>
+      <div class="fact"><dt>地点</dt><dd>{{ (raw.module.locations or [])|length }} 处</dd></div>
+      <div class="fact"><dt>物品</dt><dd>{{ (raw.module.get('items') or [])|length }} 件</dd></div>
+    </dl>
+    <form method="post" action="/modules/import/confirm">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="btn btn-primary btn-block" type="submit">
+        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>明确确认，保存导入
+      </button>
+    </form>
+    <a class="btn btn-secondary btn-block" href="/modules">取消</a>
+    <p class="panel-sub" style="margin:0">已有同 garden_card_id 的角色卡会自动跳过，不会覆盖。</p>
+  </aside>
 </div>
 {% endblock %}

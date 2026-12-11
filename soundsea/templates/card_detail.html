@@ -2,217 +2,230 @@
 {% block title %}{{ card.name }} · 声海回廊{% endblock %}
 {% block content %}
 {% set p = card.payload %}
-<div class="layout has-gallery">
+<div class="layout has-gallery detail-view">
   {% include "_sidebar.html" %}
-  <div>
+  <div class="workspace stack" data-tab-scope>
 
-    {# ── 顶部 metadata 条 ── #}
-    <div class="meta-strip">
-      <span><b>编号</b><span class="meta-code">{{ card.card_id }}</span></span>
-      <span class="sep">|</span>
-      <span><b>来源</b>{{ source_labels[card.source_type] }}
-        {% if origin_module %}· <a href="/modules/{{ origin_module.module_id }}">{{ origin_module.name }}</a>{% endif %}
-        {% if origin_garden_card_id %}<span class="meta-code">（{{ origin_garden_card_id }}）</span>{% endif %}
-      </span>
-      <span class="sep">|</span>
-      <span><b>rev</b>{{ card.current_revision }}</span>
-      <span class="sep">|</span>
-      <span><b>创建</b>{{ card.created_at }}</span>
-      <span class="sep">|</span>
-      <span><b>更新</b>{{ card.updated_at }}</span>
-      {% if card.group_name %}<span class="sep">|</span><span class="pill" style="margin:0">{{ card.group_name }}</span>{% endif %}
-      {% if card.pinned %}<span class="sep">|</span><span>📌 已置顶</span>{% endif %}
-      {% if card.deleted_at %}<span class="sep">|</span><span class="tag trash">回收站中</span>{% endif %}
-      {% if snapshot %}<span class="sep">|</span><span><b>图谱快照</b>{{ snapshot.source_character_id }} · {{ snapshot.source_status }}</span>{% endif %}
-    </div>
-
-    {% if edit %}
-    {# ── 编辑模式：常驻操作条 + 双编辑器 ── #}
-    <div class="sticky-actions">
-      <b>编辑：{{ card.name }}</b>
-      <span class="seg">
-        <button type="button" id="tab-page" onclick="setMode('page')">页面模式</button>
-        <button type="button" id="tab-json" onclick="setMode('json')">JSON 原格式</button>
-      </span>
-      <button type="submit" form="form-page" class="primary" id="save-page">保存（新 revision）</button>
-      <button type="submit" form="form-json" class="primary" id="save-json" hidden>保存（新 revision）</button>
-      <a class="btn secondary" href="/cards/{{ card.card_id }}">关闭编辑模式</a>
-    </div>
-    <div class="panel">
-      <form method="post" action="/cards/{{ card.card_id }}/edit" id="form-page">
-        <div class="two-col">
-          {% for key, label in page_fields %}
-          <label class="{% if key in wide_fields %}break{% endif %}">{{ label }}
-            {% if key in wide_fields %}
-            <textarea name="{{ key }}" rows="4">{{ p.get(key, '') }}</textarea>
-            {% else %}
-            <input type="text" name="{{ key }}" value="{{ p.get(key, '') }}">
-            {% endif %}
-          </label>
-          {% endfor %}
-          <label class="break">备选开场（用单独一行 --- 分隔多个）
-            <textarea name="alternate_greetings" rows="4">{{ (p.alternate_greetings or []) | join('\n---\n') }}</textarea>
-          </label>
-          <label>标签（逗号分隔）
-            <input type="text" name="tags" value="{{ (p.tags or []) | join(', ') }}">
-          </label>
-          <label class="break">自定义字段（JSON 数组 ≤12 项 [{"label":"","value":""}]）
-            <textarea name="custom_fields_json" rows="4" class="mono">{{ p.custom_fields | tojson(indent=2) if p.custom_fields else '' }}</textarea>
-          </label>
+    {# ── 页头：名字、来源与安静的元数据 ── #}
+    <section class="hero">
+      <div class="hero-top">
+        <span class="eyebrow">
+          <a href="/cards{{ '?trash=1' if card.deleted_at }}">人设卡</a>
+          {% if card.group_name %} · {{ card.group_name }}{% endif %}
+          {% if snapshot %} · 图谱快照{% endif %}
+        </span>
+        <div class="btn-row">
+          {% if card.pinned %}<span class="tag"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg>置顶</span>{% endif %}
+          {% if card.deleted_at %}<span class="tag trash">回收站中</span>{% endif %}
+          {% if card.card_id == sample_card_id %}
+          <span class="tag">范例卡 · 只读</span>
+          {% elif not card.deleted_at %}
+          <a class="btn btn-primary btn-sm" href="/cards/{{ card.card_id }}?edit=1" data-edit-start {% if edit %}hidden{% endif %}>
+            <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>编辑
+          </a>
+          {% endif %}
         </div>
-        <div class="row" style="margin-top:.4rem">
-          <button type="submit" class="primary">保存（新 revision）</button>
-          <a class="btn secondary" href="/cards/{{ card.card_id }}">关闭编辑模式</a>
-        </div>
-      </form>
-      <form method="post" action="/cards/{{ card.card_id }}/edit" id="form-json" hidden>
-        <label>payload JSON（通用模型 soundsea_card）
-          <textarea name="payload_json" rows="26" class="mono">{{ p | tojson(indent=2) }}</textarea>
-        </label>
-        <div class="row">
-          <button type="submit" class="primary">保存（新 revision）</button>
-          <a class="btn secondary" href="/cards/{{ card.card_id }}">关闭编辑模式</a>
-        </div>
-      </form>
-    </div>
-    <script>
-    function setMode(m){
-      document.getElementById('form-page').hidden = (m==='json');
-      document.getElementById('form-json').hidden = (m==='page');
-      document.getElementById('save-page').hidden = (m==='json');
-      document.getElementById('save-json').hidden = (m==='page');
-      document.getElementById('tab-page').className = m==='page' ? 'on' : '';
-      document.getElementById('tab-json').className = m==='json' ? 'on' : '';
-    }
-    setMode('page');
-    </script>
-
-    {% else %}
-    {# ── 阅读模式（默认）：双 tab + 双小栏排版 ── #}
-    <div class="panel">
-      <div class="row" style="justify-content:space-between;margin-bottom:.2rem">
-        <h2 style="margin:0">{{ card.name }}{% if card.nickname %} <span class="muted" style="font-weight:400">（{{ card.nickname }}）</span>{% endif %}</h2>
-        <span class="row" style="gap:.6rem">
-          <span class="seg">
-            <button type="button" id="view-tab-page" onclick="setView('page')" class="on">资料</button>
-            <button type="button" id="view-tab-json" onclick="setView('json')">JSON 原格式</button>
+      </div>
+      <h1 class="hero-title">{{ card.name }}{% if card.nickname %}<span class="hero-nick">{{ card.nickname }}</span>{% endif %}</h1>
+      {% if p.tags %}
+      <div class="hero-tags chips">
+        {% for t in p.tags %}<span class="tag">{{ t }}</span>{% endfor %}
+      </div>
+      {% endif %}
+      <div class="meta-strip">
+        <span class="meta-item">
+          <span class="meta-k">来源</span>
+          <span class="meta-v">{{ source_labels[card.source_type] }}
+            {% if origin_module %}· <a href="/modules/{{ origin_module.module_id }}">{{ origin_module.name }}</a>{% endif %}
+            {% if origin_garden_card_id and not origin_module %}· {{ origin_garden_card_id }}{% endif %}
           </span>
-          <a class="btn secondary" href="/cards/{{ card.card_id }}?edit=1">✏️ 打开编辑模式</a>
+        </span>
+        <span class="meta-item">
+          <span class="meta-k">版本</span>
+          <span class="meta-v">rev {{ card.current_revision }}</span>
+        </span>
+        <span class="meta-item">
+          <span class="meta-k">更新</span>
+          <span class="meta-v">{{ card.updated_at | dt }}</span>
+        </span>
+        {% if card.group_name %}
+        <span class="meta-item">
+          <span class="meta-k">分组</span>
+          <span class="meta-v">{{ card.group_name }}</span>
+        </span>
+        {% endif %}
+        {% if snapshot %}
+        <span class="meta-item">
+          <span class="meta-k">图谱</span>
+          <span class="meta-v">{{ snapshot.source_character_id }} · {{ snapshot.source_status }}</span>
+        </span>
+        {% endif %}
+        <span class="meta-item">
+          <span class="meta-k">编号</span>
+          <span class="meta-v code" title="{{ card.card_id }}">{{ card.card_id }}</span>
         </span>
       </div>
-      {% if p.tags %}<div style="margin:.3rem 0 .5rem">{% for t in p.tags %}<span class="tag">{{ t }}</span> {% endfor %}</div>{% endif %}
+    </section>
 
-      <div id="view-page">
-        <div class="two-col" style="margin-top:.4rem">
-          <div>
-            {% for key, title in [('description','人设正文'),('appearance','外貌'),('background','背景'),('scenario','情境')] %}
-            {% if p.get(key) %}
-            <div class="section-title">{{ title }}</div>
-            <div class="prose">{{ p[key] }}</div>
-            {% endif %}
-            {% endfor %}
-            {% if p.identity or p.species or p.gender or p.age %}
-            <div class="section-title">基础信息</div>
-            <table>
-              {% for label, key in [('身份','identity'),('种族','species'),('性别','gender'),('年龄','age'),('称呼玩家','player_address'),('玩家称呼','player_calls_character')] %}
-              {% if p.get(key) %}<tr><th style="width:96px">{{ label }}</th><td>{{ p[key] }}</td></tr>{% endif %}
-              {% endfor %}
-            </table>
-            {% endif %}
-          </div>
-          <div>
-            {% for key, title in [('personality','性格'),('speech_style','说话方式'),('first_mes','开场'),
-                ('mes_example','示例对话'),('player_relationship','与玩家初始关系'),('intimacy_response','亲密行为反应')] %}
-            {% if p.get(key) %}
-            <div class="section-title">{{ title }}</div>
-            <div class="prose">{{ p[key] }}</div>
-            {% endif %}
-            {% endfor %}
-            {% if p.custom_fields %}
-            <div class="section-title">自定义字段</div>
-            <table>
-              {% for f in p.custom_fields %}<tr><th style="width:140px">{{ f.label }}</th><td class="prose">{{ f.value }}</td></tr>{% endfor %}
-            </table>
-            {% endif %}
-            {% for g in p.alternate_greetings or [] %}
-            <div class="section-title">备选开场 {{ loop.index }}</div>
-            <div class="prose">{{ g }}</div>
-            {% endfor %}
-          </div>
-        </div>
-      </div>
-      <div id="view-json" hidden>
-        <pre class="mono" style="max-height:70vh;overflow:auto;background:#f8fcff;border:1px solid var(--line);border-radius:10px;padding:.9rem;white-space:pre-wrap">{{ p | tojson(indent=2) }}</pre>
-      </div>
-      <script>
-      function setView(v){
-        document.getElementById('view-page').hidden = (v==='json');
-        document.getElementById('view-json').hidden = (v==='page');
-        document.getElementById('view-tab-page').className = v==='page' ? 'on' : '';
-        document.getElementById('view-tab-json').className = v==='json' ? 'on' : '';
-      }
-      </script>
-    </div>
+    {# ── 资料：带框表单，点「编辑」原地解锁 ── #}
+    {% include "_card_sheet.html" %}
 
+    {# ── 跟随词条 ── #}
     <div class="panel">
-      <h2>跟随词条（{{ entries|length }}）</h2>
-      {% for e in entries %}
-      <div class="entry">
-        <b>{{ e.title or e.entry_type }}</b> <span class="tag">{{ e.entry_type }}</span>
-        {% if e.keys_json and e.keys_json != '[]' %}<span class="keys">触发键 {{ e.keys_json }}</span>{% endif %}
-        {% if e.content_text %}<p>{{ e.content_text }}</p>{% endif %}
-        {% if e.rel_path %}
-          {% if e.entry_type == 'image' %}<img src="/assets/{{ e.asset_id }}" style="max-width:220px;border-radius:8px;margin-top:.4rem">
-          {% else %}<p><a href="/assets/{{ e.asset_id }}">下载附件</a></p>{% endif %}
-        {% endif %}
-        <form method="post" action="/entries/{{ e.entry_id }}/delete" style="margin-top:.3rem">
-          <button class="secondary" style="min-height:28px;padding:.15rem .5rem;font-size:.8rem" type="submit">删除</button>
-        </form>
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">
+            <svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>跟随词条
+            <span class="count">{{ entries|length }}</span>
+          </div>
+          <p class="panel-sub">随卡片一起保存与导出；图片词条会同时出现在右侧图片列。</p>
+        </div>
       </div>
-      {% else %}<p class="muted">暂无词条。支持 text / lore / image / file 类型，图片词条会同时出现在右侧图片列。</p>{% endfor %}
-      <form method="post" action="/cards/{{ card.card_id }}/entries" enctype="multipart/form-data" style="margin-top:.7rem">
-        <div class="row">
-          <select name="entry_type" style="width:auto">
-            {% for t in entry_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
-          </select>
-          <input type="text" name="title" placeholder="标题" style="flex:1">
-          <input type="text" name="keys" placeholder="触发键（lore，逗号分隔）" style="flex:1">
-        </div>
-        <textarea name="content_text" placeholder="正文（text / lore）" style="margin-top:.5rem" rows="3"></textarea>
-        <div class="row" style="margin-top:.5rem">
-          <input type="file" name="file" style="flex:1">
-          <button type="submit" class="primary">添加词条</button>
-        </div>
-      </form>
+
+      {% if entries %}
+      <div class="entry-list">
+        {% for e in entries %}
+        {% set keys = (e.keys_json or '[]') | fromjson %}
+        <article class="entry-card">
+          <div class="entry-head">
+            <span class="entry-glyph">
+              <svg class="icon" aria-hidden="true"><use href="{{ {'image':'#i-image','file':'#i-file','lore':'#i-book'}.get(e.entry_type, '#i-message') }}"></use></svg>
+            </span>
+            <span class="entry-title">{{ e.title or e.entry_type }}</span>
+            <span class="entry-type">{{ e.entry_type }}</span>
+            {% if keys %}
+            <span class="entry-keys">
+              {% for k in keys %}<span class="entry-key">{{ k }}</span>{% endfor %}
+            </span>
+            {% endif %}
+            <form method="post" action="/entries/{{ e.entry_id }}/delete"
+                  onsubmit="return confirm('删除词条「{{ e.title or e.entry_type }}」？')">
+              <button class="entry-del" type="submit" title="删除词条">
+                <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>删除
+              </button>
+            </form>
+          </div>
+          {% if e.content_text %}<p class="entry-text">{{ e.content_text }}</p>{% endif %}
+          {% if e.rel_path %}
+          <div class="entry-media">
+            {% if e.entry_type == 'image' %}
+            <button class="shot" type="button" data-zoom="/assets/{{ e.asset_id }}"
+                    data-caption="{{ e.title or '词条图片' }}">
+              <img src="/assets/{{ e.asset_id }}" alt="{{ e.title or '词条图片' }}" loading="lazy">
+            </button>
+            {% else %}
+            <a class="btn btn-secondary btn-sm" href="/assets/{{ e.asset_id }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>下载附件
+            </a>
+            {% endif %}
+          </div>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted">暂无词条。支持 text / lore / image / file 四种类型。</p>
+      {% endif %}
+
+      <details class="composer">
+        <summary>
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>添加词条
+          <svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </summary>
+        <form class="body" method="post" action="/cards/{{ card.card_id }}/entries"
+              enctype="multipart/form-data">
+          <div class="form-grid">
+            <label class="field">类型
+              <select name="entry_type">
+                {% for t in entry_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+              </select>
+            </label>
+            <label class="field">标题
+              <input type="text" name="title" placeholder="例如：雨夜的电车">
+            </label>
+            <label class="field span-2">触发键（lore，逗号分隔，可留空）
+              <input type="text" name="keys" placeholder="雨, 电车, 回家">
+            </label>
+            <label class="field span-2">正文
+              <textarea name="content_text" rows="3" placeholder="text / lore 词条的正文"></textarea>
+            </label>
+            <label class="field span-2">附件（image / file 类型）
+              <input type="file" name="file">
+            </label>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" type="submit">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>添加
+            </button>
+          </div>
+        </form>
+      </details>
     </div>
 
-    <details class="module-section">
-      <summary>版本历史（{{ revisions|length }}）</summary>
-      <div class="body">
-        <table>
-          <tr><th style="width:60px">rev</th><th>时间</th><th>说明</th></tr>
-          {% for r in revisions %}<tr><td>{{ r.revision }}</td><td>{{ r.created_at }}</td><td>{{ r.change_note or '' }}</td></tr>{% endfor %}
-        </table>
+    {# ── 版本历史 ── #}
+    <details class="disclosure">
+      <summary>
+        <span class="panel-title">
+          <svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>版本历史
+          <span class="count">{{ revisions|length }}</span>
+        </span>
+        <svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+      </summary>
+      <div class="disclosure-body">
+        <ul class="timeline">
+          {% for r in revisions %}
+          <li>
+            <span class="rev">rev {{ r.revision }}</span>
+            <span class="when">{{ r.created_at | dt('%m-%d %H:%M') }}</span>
+            <span class="note">{{ r.change_note or '没有填写说明' }}</span>
+          </li>
+          {% else %}
+          <li><span class="note">暂无版本记录。</span></li>
+          {% endfor %}
+        </ul>
       </div>
     </details>
-    {% endif %}
   </div>
 
-  {# ── 右列：图片呈现 ── #}
-  <aside class="gallery-col">
-    <h2>图片</h2>
-    {% set image_entries = entries | selectattr('entry_type', 'equalto', 'image') | list %}
-    <div class="gallery">
-      {% for a in avatars %}
-      <figure><img src="/assets/{{ a.asset_id }}" alt="{{ a.kind }}"><figcaption>{{ a.kind }}</figcaption></figure>
-      {% endfor %}
-      {% for e in image_entries %}
-      <figure><img src="/assets/{{ e.asset_id }}" alt="{{ e.title }}"><figcaption>{{ e.title or '词条图片' }}</figcaption></figure>
-      {% endfor %}
-      {% if not avatars and not image_entries %}
-      <p class="muted">暂无图片。在中列「跟随词条」里添加 image 类型词条即可出现在这里。</p>
-      {% endif %}
+  {# ── 右列：图片 ── #}
+  {% set image_entries = entries | selectattr('entry_type', 'equalto', 'image') | list %}
+  <aside class="gallery-rail" aria-label="卡片图片与字段总览">
+    <div class="gallery-shots">
+    <div class="rail-title">
+      <span class="eyebrow">视觉</span>
+      <span class="count">{{ avatars|length + image_entries|length }}</span>
     </div>
+    {% for a in avatars %}
+    <figure class="shot-fig">
+      <button class="shot" type="button" data-zoom="/assets/{{ a.asset_id }}"
+              data-caption="{{ card.name }} · {{ '头像' if a.kind == 'avatar' else '图片' }}">
+        <img src="/assets/{{ a.asset_id }}" alt="{{ card.name }} {{ a.kind }}" loading="lazy">
+      </button>
+      <figcaption>{{ '头像' if a.kind == 'avatar' else '卡片图片' }}</figcaption>
+    </figure>
+    {% endfor %}
+    {% for e in image_entries %}
+    <figure class="shot-fig">
+      <button class="shot" type="button" data-zoom="/assets/{{ e.asset_id }}"
+              data-caption="{{ e.title or '词条图片' }}">
+        <img src="/assets/{{ e.asset_id }}" alt="{{ e.title or '词条图片' }}" loading="lazy">
+      </button>
+      <figcaption>{{ e.title or '词条图片' }}</figcaption>
+    </figure>
+    {% endfor %}
+    {% if not avatars and not image_entries %}
+    <div class="gallery-empty">
+      <svg class="echo-art-sm" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <circle cx="32" cy="32" r="4" fill="currentColor"/>
+        <circle cx="32" cy="32" r="14" stroke="currentColor" stroke-width="1.6" opacity=".7"/>
+        <circle cx="32" cy="32" r="25" stroke="currentColor" stroke-width="1.2" opacity=".4"/>
+      </svg>
+      <strong>尚无图像</strong>
+      <p>在跟随词条里添加 image 词条，或导入带图的角色卡。</p>
+    </div>
+    {% endif %}
+    </div>
+    {% include "_field_map.html" %}
   </aside>
 </div>
 {% endblock %}

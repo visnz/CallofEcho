@@ -1,11 +1,50 @@
 {% extends "base.html" %}
-{% block title %}导出 · {{ card.name }}{% endblock %}
+{% block title %}导出 · {{ card.name }} · 声海回廊{% endblock %}
 {% block content %}
+{% set p = card.payload %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">人设卡 · 导出</span>
+    <h1>{{ card.name }}</h1>
+    <p class="lead">三种格式取自同一份数据。Markdown 中嵌入的 JSON 与 V3 角色卡逐字段一致；ZIP 含全部词条附件与 SHA-256 清单。</p>
+  </div>
+  <a class="btn btn-secondary" href="/cards/{{ card.card_id }}">
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回卡片
+  </a>
+</div>
+
+<div class="settings-grid">
+  <a class="set-card" href="/cards/{{ card.card_id }}/export.json">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg></span>
+    <h3>V3 JSON</h3>
+    <p>标准 V3 角色卡，可直接导入 SillyTavern 等支持 V3 的前端。</p>
+    <span class="go">下载 .json<svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+  </a>
+  <a class="set-card" href="/cards/{{ card.card_id }}/export.md">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg></span>
+    <h3>Markdown</h3>
+    <p>适合阅读与分享的文档，正文在前，完整 JSON 附在文末。</p>
+    <span class="go">下载 .md<svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+  </a>
+  <a class="set-card" href="/cards/{{ card.card_id }}/export.zip">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-archive"></use></svg></span>
+    <h3>ZIP 包</h3>
+    <p>角色卡、词条附件与校验清单一并打包，适合长期归档。</p>
+    <span class="go">下载 .zip<svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+  </a>
+</div>
+
 <div class="panel">
-  <h2>导出「{{ card.name }}」</h2>
-  <p class="muted">三种格式。md 中嵌入的 JSON 块与 character.json 逐字段一致（严格符合 V3）；ZIP 含全部词条附件与 SHA-256 清单。</p>
-  <a class="btn" href="/cards/{{ card.card_id }}/export.json">V3 JSON</a>
-  <a class="btn" href="/cards/{{ card.card_id }}/export.md">Markdown</a>
-  <a class="btn" href="/cards/{{ card.card_id }}/export.zip">ZIP 包</a>
+  <div class="panel-head">
+    <div class="panel-title">这份导出里有什么</div>
+    <span class="panel-sub">rev {{ card.current_revision }}</span>
+  </div>
+  <dl class="kv">
+    <dt>名字</dt><dd>{{ card.name }}</dd>
+    {% if card.nickname %}<dt>昵称</dt><dd>{{ card.nickname }}</dd>{% endif %}
+    {% if p.tags %}<dt>标签</dt><dd>{{ p.tags | join('、') }}</dd>{% endif %}
+    <dt>词条</dt><dd>{{ entries|length if entries is defined else '随导出包附带' }}</dd>
+    <dt>更新</dt><dd>{{ card.updated_at | dt }}</dd>
+  </dl>
 </div>
 {% endblock %}

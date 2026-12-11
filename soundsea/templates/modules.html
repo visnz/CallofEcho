@@ -1,11 +1,66 @@
 {% extends "base.html" %}
 {% block title %}模组卡 · 声海回廊{% endblock %}
 {% block content %}
-<div class="layout has-side">
-  {% include "_module_picker.html" %}
-  <div class="panel empty">
-    <p style="font-size:1.3rem;margin:0 0 .5rem">🗺 选择左侧模组开始查看</p>
-    <p class="muted">garden_module 格式的模组入库后，内嵌角色卡会自动映射到站内心设卡。</p>
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Modules</span>
+    <h1>模组卡</h1>
+    <p class="lead">garden_module 格式的世界模组。导入后，模组内嵌的角色卡会自动映射为站内人设卡，开场与世界观在这里阅读。</p>
   </div>
+  <span class="count">{{ modules|length }} 个模组</span>
 </div>
+
+{% if modules %}
+<div class="wall">
+  {% for m in modules %}
+  <a class="card-tile" href="/modules/{{ m.module_id }}">
+    <span class="tile-glyph" aria-hidden="true">{{ m.name[0] }}</span>
+    <div>
+      <h3>{{ m.name }}</h3>
+      <span class="tile-nick">garden_module</span>
+    </div>
+    <div class="tile-foot">
+      <span class="group">
+        <svg class="icon" aria-hidden="true"><use href="#i-package"></use></svg>rev {{ m.current_revision }}
+      </span>
+      <span>{{ m.updated_at | dt('%Y-%m-%d') }}</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-hero">
+  <svg class="echo-art" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+    <circle cx="60" cy="60" r="8.5" fill="currentColor"/>
+    <circle cx="60" cy="60" r="26" stroke="currentColor" stroke-width="2" opacity=".72"/>
+    <circle cx="60" cy="60" r="45" stroke="currentColor" stroke-width="1.4" opacity=".4"/>
+    <circle cx="60" cy="60" r="60" stroke="currentColor" stroke-width="1" opacity=".2"/>
+  </svg>
+  <h2>还没有模组</h2>
+  <p>把 garden_module 格式的 JSON 放在下面解析。预览确认时只读取 manifest，不会自动改写任何角色卡。</p>
+</div>
+{% endif %}
+
+<details class="disclosure" id="module-import" {% if not modules %}open{% endif %}>
+  <summary>
+    <span class="panel-title">
+      <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>导入模组
+    </span>
+    <svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+  </summary>
+  <div class="disclosure-body">
+    <form method="post" action="/modules/import" enctype="multipart/form-data"
+          class="form-grid" style="align-items:end">
+      <label class="field span-2">模组 JSON
+        <input type="file" name="file" accept=".json" required>
+      </label>
+      <div class="form-foot" style="padding-top:0">
+        <button class="btn btn-primary" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>解析并预览
+        </button>
+        <span class="form-note">先预览，再确认入库。</span>
+      </div>
+    </form>
+  </div>
+</details>
 {% endblock %}

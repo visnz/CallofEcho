@@ -1,26 +1,64 @@
-{# 模组页左列：模组列表 + 管理（导入 / 编辑 / 导出 / 删除） #}
-<aside class="picker">
-  <div class="picker-label">模组（{{ modules|length }}）</div>
-  <div class="list">
-    {% for m in modules %}
-    <a class="side-card {% if module and module.module_id==m.module_id %}current{% endif %}" href="/modules/{{ m.module_id }}">
-      {{ m.name }} <span class="nick">rev {{ m.current_revision }}</span>
-    </a>
-    {% else %}<div class="muted">还没有模组</div>{% endfor %}
+{# 模组详情左列：模组列表 + 管理（编辑 / 导出 / 删除 / 导入） #}
+<aside class="rail" aria-label="模组管理">
+  <div class="rail-head">
+    <div class="rail-title">
+      <span class="eyebrow">模组卡</span>
+      <span class="count">{{ modules|length }}</span>
+      <a class="btn btn-ghost btn-sm rail-new" href="/modules">
+        <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>全部
+      </a>
+    </div>
   </div>
-  <div class="manage">
+
+  <div class="rail-list" aria-label="模组列表">
+    {% for m in modules %}
+    <a class="rail-item {% if module and module.module_id == m.module_id %}is-current{% endif %}"
+       href="/modules/{{ m.module_id }}">
+      <span class="name">{{ m.name }}</span>
+      <span class="nick">rev {{ m.current_revision }}</span>
+    </a>
+    {% else %}
+    <p class="rail-empty">还没有模组。</p>
+    {% endfor %}
+  </div>
+
+  <div class="rail-actions">
     {% if module %}
-    <a class="btn secondary" href="{{ '/modules/' + module.module_id + ('' if edit else '?edit=1') }}">{{ '关闭编辑模式' if edit else '✏️ 打开编辑模式' }}</a>
-    <a class="btn secondary" href="/modules/{{ module.module_id }}/export.json">⤓ 导出模组 JSON</a>
-    <form method="post" action="/modules/{{ module.module_id }}/delete"
-          onsubmit="return confirm('删除模组「{{ module.name }}」？随模组导入的角色卡会保留。')">
-      <button class="btn danger" type="submit">🗑 删除模组</button>
-    </form>
+    <a class="btn {{ 'btn-secondary' if edit else 'btn-primary' }} btn-block"
+       href="/modules/{{ module.module_id }}{{ '' if edit else '?edit=1' }}">
+      <svg class="icon" aria-hidden="true"><use href="{{ '#i-x' if edit else '#i-edit' }}"></use></svg>
+      {{ '关闭编辑模式' if edit else '打开编辑模式' }}
+    </a>
+
+    <div class="tile-grid">
+      <a class="tile" href="/modules/{{ module.module_id }}/export.json">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出
+      </a>
+      <form method="post" action="/modules/{{ module.module_id }}/delete"
+            onsubmit="return confirm('删除模组「{{ module.name }}」？随模组导入的角色卡会保留。')">
+        <button class="tile tile-danger" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>删除
+        </button>
+      </form>
+    </div>
     {% endif %}
-    <div class="picker-label">导入（先预览后入库）</div>
-    <form method="post" action="/modules/import" enctype="multipart/form-data" style="display:grid;gap:.3rem">
-      <input type="file" name="file" accept=".json" required>
-      <button type="submit" class="btn secondary">解析并预览</button>
-    </form>
+
+    <details class="mini-details">
+      <summary>
+        <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>导入模组
+        <svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+      </summary>
+      <div class="body">
+        <form method="post" action="/modules/import" enctype="multipart/form-data" style="display:grid;gap:7px">
+          <input type="file" name="file" accept=".json" required aria-label="选择模组 JSON">
+          <button class="btn btn-secondary btn-sm" type="submit">解析并预览</button>
+        </form>
+        <p class="panel-sub" style="margin:0">先预览 manifest，确认后再入库。</p>
+      </div>
+    </details>
+
+    <div class="rail-links">
+      <span class="rail-link" style="pointer-events:none">共 {{ modules|length }} 个模组</span>
+    </div>
   </div>
 </aside>

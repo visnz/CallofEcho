@@ -1,8 +1,51 @@
 {% extends "base.html" %}
 {% block title %}记忆库 · 声海回廊{% endblock %}
 {% block content %}
-<div class="panel" style="max-width:900px;margin:auto">
-  <h2>记忆库</h2>
-  <p class="muted">规划中。手工记忆与生成记忆将在这里统一管理，保留会话与角色引用；含唯一内容的生成记忆按正式数据保存。先占位，等对话功能一起进来。</p>
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Memory</span>
+    <h1>记忆库</h1>
+    <p class="lead">手工记忆与生成记忆将在这里统一管理，保留会话与角色引用。页面先立好骨架，等对话功能一起进来。</p>
+  </div>
+  <span class="tag sea">规划中</span>
+</div>
+
+<div class="empty-hero">
+  <svg class="echo-art" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+    <circle cx="60" cy="60" r="10" fill="currentColor" opacity=".7"/>
+    <circle cx="60" cy="60" r="28" stroke="currentColor" stroke-width="2" opacity=".55"/>
+    <circle cx="60" cy="60" r="46" stroke="currentColor" stroke-width="1.6" opacity=".3"/>
+    <circle cx="60" cy="60" r="58" stroke="currentColor" stroke-width="1.2" opacity=".14"/>
+  </svg>
+  <h2>还没有记忆</h2>
+  <p>记忆库会跟随对话记录生长：每次会话结束后，值得留下的片段按角色归档，可检索、可回看，也可手动补一条。</p>
+</div>
+
+<div class="settings-grid" style="margin-top:18px">
+  <div class="set-card">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-message"></use></svg></span>
+    <h3>会话引用</h3>
+    <p>每条记忆保留它来自哪次会话、哪个角色，删除卡片不会悄悄带走上下文。</p>
+  </div>
+  <div class="set-card">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg></span>
+    <h3>手工记忆</h3>
+    <p>像写词条一样直接补录：一句设定、一段往事，随时编辑与归档。</p>
+  </div>
+  <div class="set-card">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg></span>
+    <h3>生成记忆</h3>
+    <p>只有包含唯一内容的生成记忆才按正式数据保存，重复与寒暄不占空间。</p>
+  </div>
+</div>
+
+<div class="panel" style="margin-top:18px">
+  <div class="panel-head">
+    <div class="panel-title">
+      <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>现在的状态
+    </div>
+    <span class="panel-sub">未启用</span>
+  </div>
+  <p class="muted" style="margin:0">数据表 <span class="mono">memories</span> 已经建好，但还没有写入入口。等对话功能落地后，这一页会先出现时间线与角色筛选，再接上生成流程。</p>
 </div>
 {% endblock %}

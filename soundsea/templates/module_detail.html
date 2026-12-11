@@ -1,183 +1,328 @@
 {% extends "base.html" %}
-{% block title %}{{ module.name }} · 模组卡{% endblock %}
+{% block title %}{{ module.name }} · 模组卡 · 声海回廊{% endblock %}
 {% block content %}
 {% set m = module.raw.module %}
-<div class="layout has-side">
+{% set manifest = m.manifest %}
+<div class="layout has-side detail-view">
   {% include "_module_picker.html" %}
-  <div>
+  <div class="workspace stack" data-tab-scope>
 
-    {# ── 顶部 metadata 条 ── #}
-    <div class="meta-strip">
-      <span><b>mod_id</b><span class="meta-code">{{ module.module_id }}</span></span>
-      <span class="sep">|</span>
-      <span><b>rev</b>{{ module.current_revision }}</span>
-      <span class="sep">|</span>
-      <span><b>格式</b>garden_module · schema v{{ m.schema_version or '?' }}</span>
-      <span class="sep">|</span>
-      <span><b>创建</b>{{ module.created_at }}</span>
-      <span class="sep">|</span>
-      <span><b>更新</b>{{ module.updated_at }}</span>
-    </div>
-
-    {% if edit %}
-    {# ── 编辑模式：常驻操作条 + 双编辑器 ── #}
-    <div class="sticky-actions">
-      <b>编辑：{{ module.name }}</b>
-      <span class="seg">
-        <button type="button" id="tab-page" onclick="setMode('page')">页面模式</button>
-        <button type="button" id="tab-json" onclick="setMode('json')">JSON 原格式</button>
-      </span>
-      <button type="submit" form="form-page" class="primary" id="save-page">保存（新 revision）</button>
-      <button type="submit" form="form-json" class="primary" id="save-json" hidden>保存（新 revision）</button>
-      <a class="btn secondary" href="/modules/{{ module.module_id }}">关闭编辑模式</a>
-    </div>
-    <div class="panel">
-      <form method="post" action="/modules/{{ module.module_id }}/edit" id="form-page">
-        <p class="muted">页面模式覆盖名称、简介、开场与世界设定；阵容 / 地点 / 物品等结构请用 JSON 原格式编辑。</p>
-        <div class="two-col">
-          <label>名称<input type="text" name="name" value="{{ m.manifest.name }}"></label>
-          <label>英文标题<input type="text" name="title_en" value="{{ m.manifest.title_en or '' }}"></label>
-          <label class="break">简介<textarea name="description" rows="3">{{ m.manifest.description or '' }}</textarea></label>
-          <label class="break">开场正文<textarea name="opening_text" rows="5">{{ (m.opening or {}).get('text', '') }}</textarea></label>
-          {% set w = m.world or {} %}
-          <label class="break">前提<input type="text" name="premise" value="{{ w.get('premise', '') }}"></label>
-          <label>时代<input type="text" name="era" value="{{ w.get('era', '') }}"></label>
-          <label>技术与魔法<input type="text" name="technology_and_magic" value="{{ w.get('technology_and_magic', '') }}"></label>
-          <label class="break">氛围<textarea name="atmosphere" rows="3">{{ w.get('atmosphere', '') }}</textarea></label>
+    {# ── 页头 ── #}
+    <section class="hero">
+      <div class="hero-top">
+        <span class="eyebrow">
+          <a href="/modules">模组卡</a> · garden_module{% if m.schema_version %} · schema v{{ m.schema_version }}{% endif %}
+        </span>
+        <div class="btn-row">
+          {% if not edit %}
+          <a class="btn btn-primary btn-sm" href="/modules/{{ module.module_id }}?edit=1">
+            <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>编辑
+          </a>
+          {% endif %}
+          <a class="btn btn-secondary btn-sm" href="/modules/{{ module.module_id }}/export.json">
+            <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出 JSON
+          </a>
         </div>
-        <div class="row" style="margin-top:.4rem">
-          <button type="submit" class="primary">保存（新 revision）</button>
-          <a class="btn secondary" href="/modules/{{ module.module_id }}">关闭编辑模式</a>
-        </div>
-      </form>
-      <form method="post" action="/modules/{{ module.module_id }}/edit" id="form-json" hidden>
-        <label>模组 JSON（garden_module 完整结构）
-          <textarea name="payload_json" rows="26" class="mono">{{ module.raw | tojson(indent=2) }}</textarea>
-        </label>
-        <div class="row">
-          <button type="submit" class="primary">保存（新 revision）</button>
-          <a class="btn secondary" href="/modules/{{ module.module_id }}">关闭编辑模式</a>
-        </div>
-      </form>
-    </div>
-    <script>
-    function setMode(m){
-      document.getElementById('form-page').hidden = (m==='json');
-      document.getElementById('form-json').hidden = (m==='page');
-      document.getElementById('save-page').hidden = (m==='json');
-      document.getElementById('save-json').hidden = (m==='page');
-      document.getElementById('tab-page').className = m==='page' ? 'on' : '';
-      document.getElementById('tab-json').className = m==='json' ? 'on' : '';
-    }
-    setMode('page');
-    </script>
-
-    {% else %}
-    {# ── 阅读模式（默认）：分节折叠 + JSON 原格式 ── #}
-    <div class="panel">
-      <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">{{ module.name }}{% if m.manifest.title_en %} <span class="muted" style="font-weight:400">（{{ m.manifest.title_en }}）</span>{% endif %}</h2>
-        <span class="row" style="gap:.6rem">
-          <span class="seg">
-            <button type="button" id="view-tab-page" onclick="setView('page')" class="on">资料</button>
-            <button type="button" id="view-tab-json" onclick="setView('json')">JSON 原格式</button>
-          </span>
-          <a class="btn secondary" href="/modules/{{ module.module_id }}?edit=1">✏️ 打开编辑模式</a>
+      </div>
+      <h1 class="hero-title">{{ module.name }}{% if manifest.title_en %}<span class="hero-nick">{{ manifest.title_en }}</span>{% endif %}</h1>
+      {% if manifest.description %}<p class="hero-lead">{{ manifest.description }}</p>{% endif %}
+      <div class="meta-strip">
+        <span class="meta-item">
+          <span class="meta-k">版本</span>
+          <span class="meta-v">rev {{ module.current_revision }}</span>
+        </span>
+        <span class="meta-item">
+          <span class="meta-k">更新</span>
+          <span class="meta-v">{{ module.updated_at | dt }}</span>
+        </span>
+        <span class="meta-item">
+          <span class="meta-k">创建</span>
+          <span class="meta-v">{{ module.created_at | dt }}</span>
+        </span>
+        <span class="meta-item">
+          <span class="meta-k">mod_id</span>
+          <span class="meta-v code" title="{{ module.module_id }}">{{ module.module_id }}</span>
         </span>
       </div>
-      {% if m.manifest.description %}<div class="prose" style="margin-top:.5rem">{{ m.manifest.description }}</div>{% endif %}
+    </section>
+
+    {% if edit %}
+    {# ── 编辑模式 ── #}
+    <div class="editor-bar">
+      <div class="editor-id">
+        <span class="live">编辑中</span>
+        <span class="editor-title">{{ module.name }}</span>
+        <span class="dirty-dot" data-dirty-flag hidden>有未保存修改</span>
+      </div>
+      <div class="seg" data-tabs role="tablist" aria-label="编辑器模式">
+        <button type="button" data-tab="page" class="is-on">页面模式</button>
+        <button type="button" data-tab="json">JSON 原格式</button>
+      </div>
+      <button class="btn btn-primary btn-sm" type="submit" form="form-page" data-show-on-tab="page">
+        <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>保存为新版本
+      </button>
+      <button class="btn btn-primary btn-sm" type="submit" form="form-json" data-show-on-tab="json" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>保存为新版本
+      </button>
+      <a class="btn btn-ghost btn-sm" href="/modules/{{ module.module_id }}">退出编辑</a>
     </div>
 
-    <div id="view-page">
+    <form id="form-page" data-pane="page" data-dirty method="post"
+          action="/modules/{{ module.module_id }}/edit">
+      <fieldset class="fieldset">
+        <legend>manifest</legend>
+        <div class="form-grid">
+          <label class="field">名称
+            <input type="text" name="name" value="{{ manifest.name }}" required>
+          </label>
+          <label class="field">英文标题
+            <input type="text" name="title_en" value="{{ manifest.title_en or '' }}">
+          </label>
+          <label class="field span-2">简介
+            <textarea name="description" rows="3">{{ manifest.description or '' }}</textarea>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset class="fieldset">
+        <legend>开场</legend>
+        <div class="form-grid">
+          <label class="field span-2">开场正文
+            <textarea name="opening_text" rows="6">{{ (m.opening or {}).get('text', '') }}</textarea>
+          </label>
+        </div>
+      </fieldset>
+
       {% set w = m.world or {} %}
-      <details class="module-section" open>
-        <summary>世界与风格</summary>
-        <div class="body">
-          {% for key, title in [('premise','前提'),('era','时代'),('culture','文化'),('technology_and_magic','技术与魔法'),('atmosphere','氛围')] %}
-          {% if w.get(key) %}
-          <div class="section-title">{{ title }}</div>
-          <div class="prose">{{ w[key] }}</div>
-          {% endif %}
-          {% endfor %}
-          {% set c = m.constraints or {} %}
-          {% if c.get('hard') or c.get('soft') %}
-          <div class="section-title">约束</div>
-          <table>
-            {% for x in c.get('hard', []) %}<tr><td>🔒 {{ x }}</td></tr>{% endfor %}
-            {% for x in c.get('soft', []) %}<tr><td>○ {{ x }}</td></tr>{% endfor %}
-          </table>
-          {% endif %}
+      <fieldset class="fieldset">
+        <legend>世界与风格</legend>
+        <div class="form-grid">
+          <label class="field span-2">前提
+            <input type="text" name="premise" value="{{ w.get('premise', '') }}">
+          </label>
+          <label class="field">时代
+            <input type="text" name="era" value="{{ w.get('era', '') }}">
+          </label>
+          <label class="field">技术与魔法
+            <input type="text" name="technology_and_magic" value="{{ w.get('technology_and_magic', '') }}">
+          </label>
+          <label class="field span-2">氛围
+            <textarea name="atmosphere" rows="3">{{ w.get('atmosphere', '') }}</textarea>
+          </label>
         </div>
-      </details>
+        <p class="form-note" style="margin:2px 0 12px">阵容、地点、物品、约束等结构请切到 JSON 原格式编辑；页面模式保存时会保持它们原样。</p>
+      </fieldset>
 
-      <details class="module-section" open>
-        <summary>开场</summary>
-        <div class="body">
-          <div class="prose">{{ (m.opening or {}).get('text', '') }}</div>
+      <fieldset class="fieldset">
+        <legend>保存</legend>
+        <div class="form-foot" style="padding-top:0">
+          <button class="btn btn-primary" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>保存为新版本
+          </button>
+          <a class="btn btn-secondary" href="/modules/{{ module.module_id }}">取消</a>
+          <span class="form-note">保存会写入新的 module revision。</span>
         </div>
-      </details>
+      </fieldset>
+    </form>
 
-      <details class="module-section" open>
-        <summary>阵容（{{ cast_cards|length }} 张站内角色卡）</summary>
-        <div class="body">
-          <table>
-            {% for c in cast_cards %}
-            <tr><th style="width:160px"><a href="/cards/{{ c.card_id }}">{{ c.name }}</a></th>
-                <td class="muted">{{ c.nickname or '' }}</td></tr>
-            {% endfor %}
-          </table>
-          {% if not cast_cards %}<p class="muted">未找到对应站内卡。</p>{% endif %}
-        </div>
-      </details>
-
-      <details class="module-section">
-        <summary>地点（{{ (m.locations or [])|length }}）</summary>
-        <div class="body">
-          <table>
-            {% for loc in m.locations or [] %}
-            <tr><th style="width:140px">{{ loc.name }}</th><td class="prose">{{ loc.description or '' }}</td></tr>
-            {% endfor %}
-          </table>
-        </div>
-      </details>
-
-      {% set items = m.get('items') or [] %}
-      {% if items %}
-      <details class="module-section">
-        <summary>物品（{{ items|length }}）</summary>
-        <div class="body">
-          <table>
-            {% for it in items %}
-            <tr><th style="width:140px">{{ it.name }}</th><td class="prose">{{ it.description or '' }}</td></tr>
-            {% endfor %}
-          </table>
-        </div>
-      </details>
-      {% endif %}
-
-      <details class="module-section">
-        <summary>版本历史（{{ revisions|length }}）</summary>
-        <div class="body">
-          <table>
-            <tr><th style="width:60px">rev</th><th>时间</th></tr>
-            {% for r in revisions %}<tr><td>{{ r.revision }}</td><td>{{ r.created_at }}</td></tr>{% endfor %}
-          </table>
-        </div>
-      </details>
-    </div>
-    <div id="view-json" hidden>
+    <form id="form-json" data-pane="json" data-dirty method="post"
+          action="/modules/{{ module.module_id }}/edit" hidden>
       <div class="panel">
-        <pre class="mono" style="max-height:70vh;overflow:auto;background:#f8fcff;border:1px solid var(--line);border-radius:10px;padding:.9rem;white-space:pre-wrap">{{ module.raw | tojson(indent=2) }}</pre>
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">garden_module JSON</div>
+            <p class="panel-sub">完整结构。mod_id 必须与当前模组一致。</p>
+          </div>
+        </div>
+        <textarea name="payload_json" rows="26" class="mono" spellcheck="false">{{ module.raw | tojson(indent=2) }}</textarea>
+        <div class="form-foot">
+          <button class="btn btn-primary" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>保存为新版本
+          </button>
+          <a class="btn btn-secondary" href="/modules/{{ module.module_id }}">取消</a>
+        </div>
+      </div>
+    </form>
+
+    {% else %}
+    {# ── 阅读模式 ── #}
+    <div class="panel">
+      <div class="panel-head">
+        <div class="seg" data-tabs role="tablist" aria-label="查看模式">
+          <button type="button" data-tab="page" class="is-on">资料</button>
+          <button type="button" data-tab="json">JSON 原格式</button>
+        </div>
+        <span class="panel-sub">schema v{{ m.schema_version or '?' }}</span>
+      </div>
+
+      <div data-pane="page" class="doc-body">
+        <div class="doc-grid">
+          {% if (m.opening or {}).get('text') %}
+          <section class="doc-section span-all">
+            <h2 class="doc-h">开场 <span class="doc-note">初始场景</span></h2>
+            <div class="voice">{{ m.opening.get('text') }}</div>
+          </section>
+          {% endif %}
+
+          {% set w = m.world or {} %}
+          <div class="doc-col">
+            {% if w.get('premise') %}
+            <section class="doc-section">
+              <h2 class="doc-h">世界前提</h2>
+              <div class="prose">{{ w.premise }}</div>
+            </section>
+            {% endif %}
+            {% if w.get('atmosphere') %}
+            <section class="doc-section">
+              <h2 class="doc-h">氛围</h2>
+              <div class="voice">{{ w.atmosphere }}</div>
+            </section>
+            {% endif %}
+          </div>
+
+          <div class="doc-col">
+            {% if w.get('era') or w.get('culture') or w.get('technology_and_magic') %}
+            <section class="doc-section">
+              <h2 class="doc-h">世界设定</h2>
+              <dl class="facts">
+                {% for key, title in [('era','时代'),('culture','文化'),('technology_and_magic','技术与魔法')] %}
+                {% if w.get(key) %}
+                <div class="fact"><dt>{{ title }}</dt><dd>{{ w[key] }}</dd></div>
+                {% endif %}
+                {% endfor %}
+              </dl>
+            </section>
+            {% endif %}
+
+            {% set c = m.constraints or {} %}
+            {% if c.get('hard') or c.get('soft') %}
+            <section class="doc-section">
+              <h2 class="doc-h">约束 <span class="doc-note">硬性 / 柔性</span></h2>
+              <ul class="constraint-list">
+                {% for x in c.get('hard', []) %}
+                <li class="constraint">
+                  <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>{{ x }}
+                </li>
+                {% endfor %}
+                {% for x in c.get('soft', []) %}
+                <li class="constraint soft">
+                  <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>{{ x }}
+                </li>
+                {% endfor %}
+              </ul>
+            </section>
+            {% endif %}
+          </div>
+
+          {% if not w.get('premise') and not m.opening %}
+          <section class="doc-section span-all">
+            <p class="muted">这个模组还没有开场或世界设定。打开编辑模式补充，或切到 JSON 原格式查看完整结构。</p>
+          </section>
+          {% endif %}
+        </div>
+      </div>
+
+      <div data-pane="json" hidden>
+        <div class="code-tools">
+          <button class="btn btn-secondary btn-sm" type="button" data-copy="#module-json">复制 JSON</button>
+        </div>
+        <pre class="code" id="module-json">{{ module.raw | tojson(indent=2) }}</pre>
       </div>
     </div>
-    <script>
-    function setView(v){
-      document.getElementById('view-page').hidden = (v==='json');
-      document.getElementById('view-json').hidden = (v==='page');
-      document.getElementById('view-tab-page').className = v==='page' ? 'on' : '';
-      document.getElementById('view-tab-json').className = v==='json' ? 'on' : '';
-    }
-    </script>
+
+    {# ── 阵容 ── #}
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">
+            <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>阵容
+            <span class="count">{{ cast_cards|length }}</span>
+          </div>
+          <p class="panel-sub">模组内嵌的角色卡，按 garden_card_id 映射到站内人设卡。</p>
+        </div>
+      </div>
+      {% if cast_cards %}
+      <div class="cast-grid">
+        {% for c in cast_cards %}
+        <a class="cast-card" href="/cards/{{ c.card_id }}">
+          <span class="cast-glyph" aria-hidden="true">{{ c.name[0] }}</span>
+          <span>
+            <span class="cast-name">{{ c.name }}</span>
+            {% if c.nickname %}<span class="cast-nick">{{ c.nickname }}</span>{% endif %}
+          </span>
+          <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted">模组里的角色还没有对应的站内卡。重新导入模组时，内嵌角色会自动建卡。</p>
+      {% endif %}
+    </div>
+
+    {# ── 地点与物品 ── #}
+    {% set locations = m.locations or [] %}
+    {% set items = m.get('items') or [] %}
+    {% if locations or items %}
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <svg class="icon" aria-hidden="true"><use href="#i-map-pin"></use></svg>地点与物品
+        </div>
+      </div>
+      <div class="doc-grid">
+        {% if locations %}
+        <section class="doc-section">
+          <h2 class="doc-h">地点 <span class="doc-note">{{ locations|length }}</span></h2>
+          <div class="deflist">
+            {% for loc in locations %}
+            <div class="def-row">
+              <b>{{ loc.name }}</b>
+              {% if loc.description %}<p>{{ loc.description }}</p>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+        {% endif %}
+        {% if items %}
+        <section class="doc-section">
+          <h2 class="doc-h">物品 <span class="doc-note">{{ items|length }}</span></h2>
+          <div class="deflist">
+            {% for it in items %}
+            <div class="def-row">
+              <b>{{ it.name }}</b>
+              {% if it.description %}<p>{{ it.description }}</p>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {# ── 版本历史 ── #}
+    <details class="disclosure">
+      <summary>
+        <span class="panel-title">
+          <svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>版本历史
+          <span class="count">{{ revisions|length }}</span>
+        </span>
+        <svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+      </summary>
+      <div class="disclosure-body">
+        <ul class="timeline">
+          {% for r in revisions %}
+          <li>
+            <span class="rev">rev {{ r.revision }}</span>
+            <span class="when">{{ r.created_at | dt('%m-%d %H:%M') }}</span>
+            <span class="note"></span>
+          </li>
+          {% else %}
+          <li><span class="note">暂无版本记录。</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </details>
     {% endif %}
   </div>
 </div>
