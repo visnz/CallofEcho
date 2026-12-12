@@ -13,16 +13,33 @@
         <span class="eyebrow">
           <a href="/modules">模组卡</a> · garden_module{% if m.schema_version %} · schema v{{ m.schema_version }}{% endif %}
         </span>
+        {% if edit %}
         <div class="btn-row">
+          <form method="post" action="/modules/{{ module.module_id }}/privacy" class="privacy-form">
+            <label class="privacy-switch" title="切换整张模组卡的私密状态">
+              <input type="checkbox" name="private" value="true" {% if module.is_private %}checked{% endif %}
+                     aria-label="整张模组卡设为私密" onchange="this.form.requestSubmit()">
+              <span class="privacy-track" aria-hidden="true"></span>
+              <span>私密</span>
+            </label>
+          </form>
+          {% if module.is_private %}<span class="tag private-tag"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密模组</span>{% endif %}
           {% if not edit %}
+          {% if module.is_sample %}
+          <form method="post" action="/modules/{{ module.module_id }}/clone">
+            <button class="btn btn-primary btn-sm" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>克隆范例</button>
+          </form>
+          {% else %}
           <a class="btn btn-primary btn-sm" href="/modules/{{ module.module_id }}?edit=1">
             <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>编辑
           </a>
+          {% endif %}
           {% endif %}
           <a class="btn btn-secondary btn-sm" href="/modules/{{ module.module_id }}/export.json">
             <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出 JSON
           </a>
         </div>
+        {% endif %}
       </div>
       <h1 class="hero-title">{{ module.name }}{% if manifest.title_en %}<span class="hero-nick">{{ manifest.title_en }}</span>{% endif %}</h1>
       {% if manifest.description %}<p class="hero-lead">{{ manifest.description }}</p>{% endif %}
@@ -45,6 +62,32 @@
         </span>
       </div>
     </section>
+
+    {% if not edit %}
+    <div class="module-action-bar" role="toolbar" aria-label="模组卡操作">
+      {% if not module.is_sample %}
+      <form method="post" action="/modules/{{ module.module_id }}/privacy" class="privacy-form">
+        <label class="privacy-switch" title="切换整张模组卡的私密状态">
+          <input type="checkbox" name="private" value="true" {% if module.is_private %}checked{% endif %}
+                 aria-label="整张模组卡设为私密" onchange="this.form.requestSubmit()">
+          <span class="privacy-track" aria-hidden="true"></span>
+          <span>私密</span>
+        </label>
+      </form>
+      {% if module.is_private %}<span class="tag private-tag"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密模组</span>{% endif %}
+      <a class="btn btn-primary btn-sm" href="/modules/{{ module.module_id }}?edit=1">
+        <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>编辑
+      </a>
+      {% else %}
+      <form method="post" action="/modules/{{ module.module_id }}/clone">
+        <button class="btn btn-primary btn-sm" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>克隆范例</button>
+      </form>
+      {% endif %}
+      <a class="btn btn-secondary btn-sm" href="/modules/{{ module.module_id }}/export.json">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出 JSON
+      </a>
+    </div>
+    {% endif %}
 
     {% if edit %}
     {# ── 编辑模式 ── #}
@@ -109,8 +152,32 @@
           <label class="field span-2">氛围
             <textarea name="atmosphere" rows="3">{{ w.get('atmosphere', '') }}</textarea>
           </label>
+          <label class="field span-2">可扩展的世界观可能性
+            <textarea name="expansion_possibilities" rows="4">{{ w.get('expansion_possibilities', '') }}</textarea>
+          </label>
         </div>
-        <p class="form-note" style="margin:2px 0 12px">阵容、地点、物品、约束等结构请切到 JSON 原格式编辑；页面模式保存时会保持它们原样。</p>
+      </fieldset>
+
+      {% set c = m.constraints or {} %}
+      <fieldset class="fieldset">
+        <legend>世界约束</legend>
+        <div class="form-grid">
+          <label class="field span-2">硬性约束 · 绝对不能违背
+            <textarea name="hard_constraints" rows="4">{{ c.get('hard', []) | join('\n') }}</textarea>
+          </label>
+          <label class="field span-2">软性约束 · 建议不要违背
+            <textarea name="soft_constraints" rows="4">{{ c.get('soft', []) | join('\n') }}</textarea>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset class="fieldset">
+        <legend>创作辅助</legend>
+        <div class="form-grid">
+          <label class="field span-2">创作者备注<textarea name="creator_notes" rows="4">{{ m.get('creator_notes', '') }}</textarea></label>
+          <label class="field span-2">AI 创作提示词<textarea name="system_prompt" rows="5">{{ m.get('system_prompt', '') }}</textarea></label>
+          <label class="field span-2">资料搜集提示词<textarea name="research_instructions" rows="5">{{ m.get('research_instructions', '') }}</textarea></label>
+        </div>
       </fieldset>
 
       <fieldset class="fieldset">
@@ -144,9 +211,26 @@
       </div>
     </form>
 
+    <section class="panel module-image-manager">
+      <div class="panel-head"><div><h2 class="panel-title">模组图片</h2><p class="panel-sub">视觉图用于资料展示，封面图对应人设卡立绘。</p></div></div>
+      <div class="module-image-slots">
+        {% for kind, label in [('visual', '视觉图'), ('cover', '模组封面图')] %}
+        <form method="post" action="/modules/{{ module.module_id }}/assets/{{ kind }}/upload" enctype="multipart/form-data" class="module-image-slot">
+          <h3>{{ label }}</h3>
+          {% if module.assets.get(kind) %}<img src="/modules/{{ module.module_id }}/assets/{{ kind }}" alt="{{ label }}">{% else %}<div class="module-image-empty">尚未添加</div>{% endif %}
+          <input type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required>
+          <button class="btn btn-secondary btn-sm" type="submit">上传或替换</button>
+          {% if module.assets.get(kind) %}<button class="btn btn-ghost btn-sm" type="submit" formnovalidate formaction="/modules/{{ module.module_id }}/assets/{{ module.assets[kind].asset_id }}/delete">移除图片</button>{% endif %}
+        </form>
+        {% endfor %}
+      </div>
+    </section>
+
     {% else %}
     {# ── 阅读模式 ── #}
-    <div class="panel">
+    <div class="module-detail-grid">
+      <div class="module-main-column">
+      <div class="panel module-world-panel">
       <div class="panel-head">
         <div class="seg" data-tabs role="tablist" aria-label="查看模式">
           <button type="button" data-tab="page" class="is-on">资料</button>
@@ -172,6 +256,12 @@
               <div class="prose">{{ w.premise }}</div>
             </section>
             {% endif %}
+            {% if w.get('expansion_possibilities') %}
+            <section class="doc-section">
+              <h2 class="doc-h">可扩展的世界观可能性</h2>
+              <div class="prose">{{ w.expansion_possibilities }}</div>
+            </section>
+            {% endif %}
             {% if w.get('atmosphere') %}
             <section class="doc-section">
               <h2 class="doc-h">氛围</h2>
@@ -184,7 +274,7 @@
             {% if w.get('era') or w.get('culture') or w.get('technology_and_magic') %}
             <section class="doc-section">
               <h2 class="doc-h">世界设定</h2>
-              <dl class="facts">
+              <dl class="facts module-world-facts">
                 {% for key, title in [('era','时代'),('culture','文化'),('technology_and_magic','技术与魔法')] %}
                 {% if w.get(key) %}
                 <div class="fact"><dt>{{ title }}</dt><dd>{{ w[key] }}</dd></div>
@@ -197,13 +287,15 @@
             {% set c = m.constraints or {} %}
             {% if c.get('hard') or c.get('soft') %}
             <section class="doc-section">
-              <h2 class="doc-h">约束 <span class="doc-note">硬性 / 柔性</span></h2>
+              <h2 class="doc-h">世界约束</h2>
               <ul class="constraint-list">
+                {% if c.get('hard') %}<li class="constraint-heading">硬性约束 · 绝对不能违背</li>{% endif %}
                 {% for x in c.get('hard', []) %}
                 <li class="constraint">
                   <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>{{ x }}
                 </li>
                 {% endfor %}
+                {% if c.get('soft') %}<li class="constraint-heading">软性约束 · 建议不要违背</li>{% endif %}
                 {% for x in c.get('soft', []) %}
                 <li class="constraint soft">
                   <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>{{ x }}
@@ -219,6 +311,13 @@
             <p class="muted">这个模组还没有开场或世界设定。打开编辑模式补充，或切到 JSON 原格式查看完整结构。</p>
           </section>
           {% endif %}
+          {% if m.get('creator_notes') or m.get('system_prompt') or m.get('research_instructions') %}
+          <section class="doc-section span-all module-creator-content">
+            {% if m.get('creator_notes') %}<div><h2 class="doc-h">创作者备注</h2><div class="prose">{{ m.creator_notes }}</div></div>{% endif %}
+            {% if m.get('system_prompt') %}<div><h2 class="doc-h">AI 创作提示词</h2><div class="prose">{{ m.system_prompt }}</div></div>{% endif %}
+            {% if m.get('research_instructions') %}<div><h2 class="doc-h">资料搜集提示词</h2><div class="prose">{{ m.research_instructions }}</div></div>{% endif %}
+          </section>
+          {% endif %}
         </div>
       </div>
 
@@ -230,72 +329,26 @@
       </div>
     </div>
 
-    {# ── 阵容 ── #}
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <div class="panel-title">
-            <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>阵容
-            <span class="count">{{ cast_cards|length }}</span>
-          </div>
-          <p class="panel-sub">模组内嵌的角色卡，按 garden_card_id 映射到站内人设卡。</p>
-        </div>
-      </div>
-      {% if cast_cards %}
-      <div class="cast-grid">
-        {% for c in cast_cards %}
-        <a class="cast-card" href="/cards/{{ c.card_id }}">
-          <span class="cast-glyph" aria-hidden="true">{{ c.name[0] }}</span>
-          <span>
-            <span class="cast-name">{{ c.name }}</span>
-            {% if c.nickname %}<span class="cast-nick">{{ c.nickname }}</span>{% endif %}
-          </span>
-          <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
-        </a>
-        {% endfor %}
-      </div>
-      {% else %}
-      <p class="muted">模组里的角色还没有对应的站内卡。重新导入模组时，内嵌角色会自动建卡。</p>
-      {% endif %}
-    </div>
-
-    {# ── 地点与物品 ── #}
     {% set locations = m.locations or [] %}
     {% set items = m.get('items') or [] %}
-    {% if locations or items %}
-    <div class="panel">
+    {% if module.assets.get('visual') %}
+    <figure class="module-visual"><img src="/modules/{{ module.module_id }}/assets/visual" alt="{{ module.name }}视觉图"></figure>
+    {% endif %}
+    {% if locations %}
+    <div class="panel module-locations-panel">
       <div class="panel-head">
         <div class="panel-title">
-          <svg class="icon" aria-hidden="true"><use href="#i-map-pin"></use></svg>地点与物品
+          <svg class="icon" aria-hidden="true"><use href="#i-map-pin"></use></svg>地点
+          <span class="count">{{ locations|length }}</span>
         </div>
       </div>
-      <div class="doc-grid">
-        {% if locations %}
-        <section class="doc-section">
-          <h2 class="doc-h">地点 <span class="doc-note">{{ locations|length }}</span></h2>
-          <div class="deflist">
-            {% for loc in locations %}
-            <div class="def-row">
-              <b>{{ loc.name }}</b>
-              {% if loc.description %}<p>{{ loc.description }}</p>{% endif %}
-            </div>
-            {% endfor %}
-          </div>
-        </section>
-        {% endif %}
-        {% if items %}
-        <section class="doc-section">
-          <h2 class="doc-h">物品 <span class="doc-note">{{ items|length }}</span></h2>
-          <div class="deflist">
-            {% for it in items %}
-            <div class="def-row">
-              <b>{{ it.name }}</b>
-              {% if it.description %}<p>{{ it.description }}</p>{% endif %}
-            </div>
-            {% endfor %}
-          </div>
-        </section>
-        {% endif %}
+      <div class="deflist module-location-list">
+        {% for loc in locations %}
+        <div class="def-row">
+          <b>{{ loc.name }}</b>
+          {% if loc.description %}<p>{{ loc.description }}</p>{% endif %}
+        </div>
+        {% endfor %}
       </div>
     </div>
     {% endif %}
@@ -323,6 +376,60 @@
         </ul>
       </div>
     </details>
+      </div>
+
+      <aside class="module-side-column">
+        {% if module.assets.get('cover') %}
+        <figure class="module-cover"><img src="/modules/{{ module.module_id }}/assets/cover" alt="{{ module.name }}封面图"></figure>
+        {% endif %}
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">
+                <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>阵容
+                <span class="count">{{ cast_cards|length }}</span>
+              </div>
+              <p class="panel-sub">关联到此模组的角色卡</p>
+            </div>
+          </div>
+          {% if cast_cards %}
+          <div class="cast-grid">
+            {% for c in cast_cards %}
+            <a class="cast-card" href="/cards/{{ c.card_id }}">
+              <span class="cast-glyph" aria-hidden="true">{{ c.name[0] }}</span>
+              <span>
+                <span class="cast-name">{{ c.name }}</span>
+                {% if c.nickname %}<span class="cast-nick">{{ c.nickname }}</span>{% endif %}
+              </span>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+            </a>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="muted">模组里还没有关联角色卡。</p>
+          {% endif %}
+        </div>
+
+        {% if items %}
+        <div class="panel module-items-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-package"></use></svg>物品
+              <span class="count">{{ items|length }}</span>
+            </div>
+          </div>
+          <div class="deflist">
+            {% for it in items %}
+            <div class="def-row">
+              <b>{{ it.name }}</b>
+              {% if it.description %}<p>{{ it.description }}</p>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      </aside>
+    </div>
     {% endif %}
   </div>
 </div>

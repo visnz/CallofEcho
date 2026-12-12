@@ -12,10 +12,11 @@
 
   <div class="rail-list" aria-label="模组列表">
     {% for m in modules %}
-    <a class="rail-item {% if module and module.module_id == m.module_id %}is-current{% endif %}"
+    <a class="rail-item {% if module and module.module_id == m.module_id %}is-current{% endif %}{% if m.is_private %} is-private{% endif %}"
        href="/modules/{{ m.module_id }}">
       <span class="name">{{ m.name }}</span>
       <span class="nick">rev {{ m.current_revision }}</span>
+      {% if m.is_private %}<span class="rail-private" title="私密模组" aria-label="私密模组"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
     </a>
     {% else %}
     <p class="rail-empty">还没有模组。</p>

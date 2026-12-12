@@ -16,21 +16,26 @@
 
     <div class="wall">
       {% for c in sidebar_cards %}
-      <a class="card-tile" href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}">
+      <a class="card-tile{% if c.is_private %} is-private{% endif %}" href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}">
+        {% if c.is_private %}<span class="tile-private"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
         {% if c.pinned %}
         <span class="tile-pin" title="已置顶"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg></span>
         {% endif %}
-        <span class="tile-glyph" aria-hidden="true">{{ c.name[0] }}</span>
-        <div>
+        {% if c.avatar_asset_id %}
+        <img class="tile-face" src="/assets/{{ c.avatar_asset_id }}" alt="" loading="lazy">
+        {% else %}
+        <span class="tile-face tile-face-glyph" aria-hidden="true">{{ c.name[0] }}</span>
+        {% endif %}
+        <div class="tile-info">
           <h3>{{ c.name }}</h3>
           {% if c.nickname %}<span class="tile-nick">{{ c.nickname }}</span>{% endif %}
-        </div>
-        <div class="tile-foot">
-          <span class="group">
-            <svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg>
-            {{ c.group_name or source_labels.get(c.source_type, c.source_type) }}
-          </span>
-          <span>{{ c.updated_at | dt('%Y-%m-%d') }}</span>
+          <div class="tile-foot">
+            <span class="group">
+              <svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+              {{ c.group_name or source_labels.get(c.source_type, c.source_type) }}
+            </span>
+            <span>{{ c.updated_at | dt('%Y-%m-%d') }}</span>
+          </div>
         </div>
       </a>
       {% endfor %}

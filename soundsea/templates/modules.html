@@ -13,17 +13,23 @@
 {% if modules %}
 <div class="wall">
   {% for m in modules %}
-  <a class="card-tile" href="/modules/{{ m.module_id }}">
-    <span class="tile-glyph" aria-hidden="true">{{ m.name[0] }}</span>
-    <div>
-      <h3>{{ m.name }}</h3>
-      <span class="tile-nick">garden_module</span>
-    </div>
-    <div class="tile-foot">
-      <span class="group">
-        <svg class="icon" aria-hidden="true"><use href="#i-package"></use></svg>rev {{ m.current_revision }}
-      </span>
-      <span>{{ m.updated_at | dt('%Y-%m-%d') }}</span>
+  <a class="card-tile{% if m.is_private %} is-private{% endif %}" href="/modules/{{ m.module_id }}">
+    {% if m.is_private %}<span class="tile-private"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
+    {% if m.assets.get('cover') %}<span class="tile-face"><img src="/modules/{{ m.module_id }}/assets/cover" alt=""></span>{% else %}
+    <span class="tile-face tile-face-glyph module-face" aria-hidden="true">
+      <svg class="icon" aria-hidden="true"><use href="#i-package"></use></svg>
+    </span>
+    {% endif %}
+    <div class="tile-info">
+      <h3>{{ m.name }}{% if m.is_sample %}<span class="module-sample-label">范例</span>{% endif %}</h3>
+      {% if m.title_en %}<span class="tile-nick">{{ m.title_en }}</span>{% endif %}
+      {% if m.description %}<p class="module-summary">{{ m.description }}</p>{% endif %}
+      <div class="tile-foot">
+        <span class="group">
+          <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>{{ m.cast_count }} 位角色 · rev {{ m.current_revision }}
+        </span>
+        <span>{{ m.updated_at | dt('%Y-%m-%d') }}</span>
+      </div>
     </div>
   </a>
   {% endfor %}

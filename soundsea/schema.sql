@@ -1,4 +1,4 @@
--- 声海回廊数据模型 data_version = 1
+-- 声海回廊数据模型 data_version = 6
 -- 设计稿: docs/design-v1.md §3
 
 CREATE TABLE meta (
@@ -14,6 +14,7 @@ CREATE TABLE cards (
   current_revision INTEGER NOT NULL DEFAULT 1,
   pinned           INTEGER NOT NULL DEFAULT 0, -- 置顶
   group_name       TEXT,                        -- 分组
+  is_private       INTEGER NOT NULL DEFAULT 0 CHECK (is_private IN (0, 1)),
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL,
   deleted_at       TEXT                          -- 回收站标记
@@ -114,6 +115,7 @@ CREATE TABLE modules (
   module_id        TEXT PRIMARY KEY,
   name             TEXT NOT NULL,
   current_revision INTEGER NOT NULL DEFAULT 1,
+  is_private       INTEGER NOT NULL DEFAULT 0 CHECK (is_private IN (0, 1)),
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL
 );
@@ -125,6 +127,40 @@ CREATE TABLE module_revisions (
   created_at   TEXT NOT NULL,
   PRIMARY KEY (module_id, revision)
 );
+
+CREATE TABLE module_assets (
+  asset_id   TEXT PRIMARY KEY,
+  module_id  TEXT NOT NULL REFERENCES modules(module_id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('visual', 'cover')),
+  mime       TEXT NOT NULL,
+  bytes      INTEGER NOT NULL,
+  sha256     TEXT NOT NULL,
+  rel_path   TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  UNIQUE (module_id, kind)
+);
+
+CREATE TABLE library_assets (
+  asset_id    TEXT PRIMARY KEY,
+  collection  TEXT NOT NULL CHECK (collection IN ('appearance', 'poses')),
+  title       TEXT NOT NULL,
+  notes       TEXT NOT NULL DEFAULT '',
+  mime        TEXT NOT NULL,
+  bytes       INTEGER NOT NULL,
+  sha256      TEXT NOT NULL,
+  rel_path    TEXT NOT NULL UNIQUE,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE library_asset_tags (
+  asset_id TEXT NOT NULL REFERENCES library_assets(asset_id) ON DELETE CASCADE,
+  tag      TEXT NOT NULL,
+  PRIMARY KEY (asset_id, tag)
+);
+CREATE INDEX idx_library_assets_collection_created
+  ON library_assets(collection, created_at DESC);
+CREATE INDEX idx_library_asset_tags_tag ON library_asset_tags(tag);
 
 CREATE TABLE saves (
   save_id         TEXT PRIMARY KEY,

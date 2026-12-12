@@ -30,22 +30,44 @@
          href="/cards?group={{ g|urlencode }}{{ keep }}">{{ g }}{% if not trash %}<span class="chip-n">{{ gc.get(g, 0) }}</span>{% endif %}</a>
       {% endfor %}
     </div>
+    <div class="rail-view-toggle" role="group" aria-label="卡片栏视图">
+      <button class="rail-view-button is-active" type="button" data-rail-view-button="list"
+              aria-label="列表视图" aria-pressed="true" title="列表视图">
+        <svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg>
+      </button>
+      <button class="rail-view-button" type="button" data-rail-view-button="grid"
+              aria-label="大图视图，两列" aria-pressed="false" title="大图视图，两列">
+        <svg class="icon" aria-hidden="true"><use href="#i-grid-large"></use></svg>
+      </button>
+      <button class="rail-view-button" type="button" data-rail-view-button="grid-4"
+              aria-label="小图视图，四列" aria-pressed="false" title="小图视图，四列">
+        <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+      </button>
+    </div>
   </div>
 
-  <div class="rail-list" id="rail-list" aria-label="{{ '回收站' if trash else '卡片列表' }}">
+  <div class="rail-list" id="rail-list" data-rail-view="list"
+       aria-label="{{ '回收站' if trash else '卡片列表' }}">
     {% if trash %}
     <p class="rail-label" style="margin:0 6px 4px">回收站</p>
     {% endif %}
     {% for c in sidebar_cards %}
-    <a class="rail-item {% if card and card.card_id == c.card_id %}is-current{% endif %}"
+    <a class="rail-item {% if card and card.card_id == c.card_id %}is-current{% endif %}{% if c.is_private %} is-private{% endif %}"
        href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}" data-filter-item
        data-search="{{ c.name }} {{ c.nickname or '' }}">
+      {% if c.avatar_asset_id %}
+      <img class="rail-avatar" src="/assets/{{ c.avatar_asset_id }}" alt="" loading="lazy">
+      {% else %}
+      <span class="rail-avatar rail-avatar-fallback" aria-hidden="true">{{ (c.nickname or c.name)[0] }}</span>
+      {% endif %}
       <span class="name">{{ c.name }}</span>
       {% if c.card_id == sample_card_id %}<span class="tag">范例</span>
       {% elif c.nickname %}<span class="nick">{{ c.nickname }}</span>{% endif %}
+      <span class="rail-grid-label">{{ c.nickname or c.name }}</span>
       {% if c.pinned %}
       <span class="pin" title="已置顶"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg></span>
       {% endif %}
+      {% if c.is_private %}<span class="rail-private" title="私密卡片" aria-label="私密卡片"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
     </a>
     {% else %}
     <p class="rail-empty" data-filter-empty hidden>没有匹配「{{ q }}」的卡片。</p>
@@ -64,15 +86,19 @@
           <select name="kind" aria-label="导入格式">
             <option value="v3">V3 角色卡</option>
             <option value="framework">框架 JSON（AI 回填）</option>
+            <option value="freeform">自由 JSON（AI 车卡，自动映射）</option>
           </select>
           <input type="file" name="file" accept=".json" required aria-label="选择文件">
+          <button type="button" class="btn btn-ghost btn-sm" data-import-paste>
+            <svg class="icon" aria-hidden="true"><use href="#i-paste"></use></svg>从剪贴板读取
+          </button>
           <button type="submit" class="btn btn-secondary btn-sm">解析并预览</button>
         </form>
         <a class="rail-link" href="/cards/framework.json">
           <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>下载框架 JSON（交给 AI 回填）
         </a>
         <a class="rail-link" href="/cards/sample.json">
-          <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>下载带引导的样例 JSON
+          <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>下载统一样例 JSON
         </a>
       </div>
     </details>
@@ -92,8 +118,8 @@
         </button>
       </form>
       <div class="tile-grid">
-        <a class="tile" href="/cards/sample.json" title="带写作引导的框架 JSON，可交给 agent 填写">
-          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>样例 JSON
+        <a class="tile" href="/cards/sample.json" title="含标准字段、恋爱互动参考和多来源角色资料检索指引">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>统一样例 JSON
         </a>
         <form method="post" action="/cards/{{ card.card_id }}/clone">
           <button class="tile" type="submit" title="复制一张可修改的卡">

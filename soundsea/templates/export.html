@@ -32,6 +32,23 @@
     <p>角色卡、词条附件与校验清单一并打包，适合长期归档。</p>
     <span class="go">下载 .zip<svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
   </a>
+  {% for f in other_formats %}
+  {% if f.implemented %}
+  <a class="set-card" href="/cards/{{ card.card_id }}/export/{{ f.format }}.json">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg></span>
+    <h3>{{ f.label }}</h3>
+    <p>{{ f.desc }}</p>
+    <span class="go">下载 .json<svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+  </a>
+  {% else %}
+  <div class="set-card" aria-disabled="true" style="opacity:.5;cursor:default;">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg></span>
+    <h3>{{ f.label }}</h3>
+    <p>{{ f.desc }}</p>
+    <span class="go">未实现</span>
+  </div>
+  {% endif %}
+  {% endfor %}
 </div>
 
 <div class="panel">

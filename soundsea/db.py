@@ -7,6 +7,8 @@ from pathlib import Path
 from . import DATA_VERSION
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+POSE_SCHEMA_PATH = SCHEMA_PATH.with_name("pose_schema.sql")
+APPEARANCE_SCHEMA_PATH = SCHEMA_PATH.with_name("appearance_schema.sql")
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -24,6 +26,8 @@ def init_db(db_path: Path) -> None:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        conn.executescript(POSE_SCHEMA_PATH.read_text(encoding="utf-8"))
+        conn.executescript(APPEARANCE_SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.execute(
             "INSERT INTO meta(key, value) VALUES (?, ?)",
             ("data_version", str(DATA_VERSION)),
@@ -76,9 +80,7 @@ ALTER TABLE cards_v2 RENAME TO cards;
         finally:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.isolation_level = isolation
-        conn.execute(
-            "UPDATE meta SET value=? WHERE key='data_version'", (str(DATA_VERSION),)
-        )
+        conn.execute("UPDATE meta SET value='2' WHERE key='data_version'")
         # 存量 payload 提升到通用模型（garden 扩展内嵌字段 → 顶层）
         from .v3 import lift_payload
         import json as _json
@@ -89,3 +91,99 @@ ALTER TABLE cards_v2 RENAME TO cards;
                 (_json.dumps(lifted, ensure_ascii=False), r["card_id"], r["revision"]),
             )
         conn.commit()
+        current = 2
+
+    if current < 3:
+        card_columns = {r[1] for r in conn.execute("PRAGMA table_info(cards)")}
+        module_columns = {r[1] for r in conn.execute("PRAGMA table_info(modules)")}
+        if "is_private" not in card_columns:
+            conn.execute(
+                "ALTER TABLE cards ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0 "
+                "CHECK (is_private IN (0, 1))"
+            )
+        if "is_private" not in module_columns:
+            conn.execute(
+                "ALTER TABLE modules ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0 "
+                "CHECK (is_private IN (0, 1))"
+            )
+        conn.executescript("""
+CREATE TABLE IF NOT EXISTS library_assets (
+  asset_id    TEXT PRIMARY KEY,
+  collection  TEXT NOT NULL CHECK (collection IN ('appearance', 'poses')),
+  title       TEXT NOT NULL,
+  notes       TEXT NOT NULL DEFAULT '',
+  mime        TEXT NOT NULL,
+  bytes       INTEGER NOT NULL,
+  sha256      TEXT NOT NULL,
+  rel_path    TEXT NOT NULL UNIQUE,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS library_asset_tags (
+  asset_id TEXT NOT NULL REFERENCES library_assets(asset_id) ON DELETE CASCADE,
+  tag      TEXT NOT NULL,
+  PRIMARY KEY (asset_id, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_library_assets_collection_created
+  ON library_assets(collection, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_library_asset_tags_tag ON library_asset_tags(tag);
+""")
+        conn.execute("UPDATE meta SET value='3' WHERE key='data_version'")
+        conn.commit()
+        current = 3
+
+    if current < 4:
+        # 旧姿态图片继续留在图库，可在旧参考图页查阅。
+        conn.executescript(
+            "BEGIN IMMEDIATE;\n"
+            + POSE_SCHEMA_PATH.read_text(encoding="utf-8")
+            + "\nUPDATE meta SET value='4' WHERE key='data_version';\nCOMMIT;"
+        )
+
+    if current < 5:
+        conn.executescript(
+            "BEGIN IMMEDIATE;\n"
+            + APPEARANCE_SCHEMA_PATH.read_text(encoding="utf-8")
+            + "\nUPDATE meta SET value='5' WHERE key='data_version';\nCOMMIT;"
+        )
+        current = 5
+
+    if current < 6:
+        conn.executescript("""
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS module_assets (
+  asset_id   TEXT PRIMARY KEY,
+  module_id  TEXT NOT NULL REFERENCES modules(module_id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('visual', 'cover')),
+  mime       TEXT NOT NULL,
+  bytes      INTEGER NOT NULL,
+  sha256     TEXT NOT NULL,
+  rel_path   TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  UNIQUE (module_id, kind)
+);
+UPDATE meta SET value='6' WHERE key='data_version';
+COMMIT;
+""")
+        current = 6
+
+    if current < 7:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            pose_columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(poses)").fetchall()
+            }
+            if "is_sample" not in pose_columns:
+                conn.execute(
+                    "ALTER TABLE poses ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK (is_sample IN (0, 1))"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_poses_sample_created "
+                "ON poses(is_sample DESC, created_at DESC, pose_id DESC)"
+            )
+            conn.execute("UPDATE meta SET value='7' WHERE key='data_version'")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise

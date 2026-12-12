@@ -15,6 +15,17 @@
           {% if snapshot %} · 图谱快照{% endif %}
         </span>
         <div class="btn-row">
+          {% if not card.deleted_at and card.card_id != sample_card_id %}
+          <form method="post" action="/cards/{{ card.card_id }}/privacy" class="privacy-form">
+            <label class="privacy-switch" title="切换整张人设卡的私密状态">
+              <input type="checkbox" name="private" value="true" {% if card.is_private %}checked{% endif %}
+                     aria-label="整张人设卡设为私密" onchange="this.form.requestSubmit()">
+              <span class="privacy-track" aria-hidden="true"></span>
+              <span>私密</span>
+            </label>
+          </form>
+          {% endif %}
+          {% if card.is_private %}<span class="tag private-tag"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密卡片</span>{% endif %}
           {% if card.pinned %}<span class="tag"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg>置顶</span>{% endif %}
           {% if card.deleted_at %}<span class="tag trash">回收站中</span>{% endif %}
           {% if card.card_id == sample_card_id %}
@@ -187,45 +198,156 @@
     </details>
   </div>
 
-  {# ── 右列：图片 ── #}
+  {# ── 右列：视觉（四槽位 gallery + 自定义区） ── #}
   {% set image_entries = entries | selectattr('entry_type', 'equalto', 'image') | list %}
+  {% set gallery_total = (1 if gallery.avatar else 0) + (1 if gallery.portrait else 0)
+     + (1 if gallery.illustration else 0) + gallery.expressions|length
+     + gallery.customs|length + image_entries|length + appearance_refs|length %}
   <aside class="gallery-rail" aria-label="卡片图片与字段总览">
     <div class="gallery-shots">
     <div class="rail-title">
       <span class="eyebrow">视觉</span>
-      <span class="count">{{ avatars|length + image_entries|length }}</span>
+      <span class="count">{{ gallery_total }}</span>
     </div>
-    {% for a in avatars %}
-    <figure class="shot-fig">
-      <button class="shot" type="button" data-zoom="/assets/{{ a.asset_id }}"
-              data-caption="{{ card.name }} · {{ '头像' if a.kind == 'avatar' else '图片' }}">
-        <img src="/assets/{{ a.asset_id }}" alt="{{ card.name }} {{ a.kind }}" loading="lazy">
-      </button>
-      <figcaption>{{ '头像' if a.kind == 'avatar' else '卡片图片' }}</figcaption>
-    </figure>
-    {% endfor %}
-    {% for e in image_entries %}
-    <figure class="shot-fig">
-      <button class="shot" type="button" data-zoom="/assets/{{ e.asset_id }}"
-              data-caption="{{ e.title or '词条图片' }}">
-        <img src="/assets/{{ e.asset_id }}" alt="{{ e.title or '词条图片' }}" loading="lazy">
-      </button>
-      <figcaption>{{ e.title or '词条图片' }}</figcaption>
-    </figure>
-    {% endfor %}
-    {% if not avatars and not image_entries %}
-    <div class="gallery-empty">
-      <svg class="echo-art-sm" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-        <circle cx="32" cy="32" r="4" fill="currentColor"/>
-        <circle cx="32" cy="32" r="14" stroke="currentColor" stroke-width="1.6" opacity=".7"/>
-        <circle cx="32" cy="32" r="25" stroke="currentColor" stroke-width="1.2" opacity=".4"/>
-      </svg>
-      <strong>尚无图像</strong>
-      <p>在跟随词条里添加 image 词条，或导入带图的角色卡。</p>
-    </div>
+
+    {% if appearance_refs %}
+    <section class="appearance-linked" aria-label="引用的外观灵感">
+      <div class="appearance-linked-head">
+        <span class="gslot-name">外观灵感</span><span class="gslot-count">{{ appearance_refs|length }}</span>
+        <a href="/appearance" title="浏览外观库">查看图库</a>
+      </div>
+      <div class="appearance-linked-grid">
+        {% for item in appearance_refs %}
+        <figure class="appearance-linked-item{% if item.is_private %} is-private{% endif %}">
+          <button class="shot" type="button" data-zoom="/library-assets/{{ item.asset_id }}" data-caption="{{ item.title }}">
+            <img src="/library-thumbnails/{{ item.asset_id }}" alt="{{ item.title }}" loading="lazy">
+          </button>
+          <figcaption>{{ item.title }}{% if item.is_private %}<span>隐藏</span>{% endif %}</figcaption>
+          {% if not card.deleted_at and card.card_id != sample_card_id %}
+          <form method="post" action="/cards/{{ card.card_id }}/appearance/{{ item.asset_id }}/unlink" data-appearance-unlink>
+            <button class="gslot-del" type="submit" title="移除引用">×</button>
+          </form>
+          {% endif %}
+        </figure>
+        {% endfor %}
+      </div>
+    </section>
     {% endif %}
+
+    {% for slot_key, slot_label, slot_hint in gallery_slots %}
+    {% set imgs = gallery.expressions if slot_key == 'expression'
+       else ([gallery[slot_key]] if gallery[slot_key] else []) %}
+    <details class="gslot" {{ 'open' if imgs else '' }}>
+      <summary class="gslot-head">
+        <span class="gslot-caret" aria-hidden="true"></span>
+        <span class="gslot-name">{{ slot_label }}</span>
+        {% if imgs %}<span class="gslot-count">{{ imgs|length }}</span>{% endif %}
+        <button class="btn btn-ghost btn-sm" type="button" data-upload
+                data-slot="{{ slot_key }}" data-slot-label="{{ slot_label }}"
+                data-slot-hint="{{ slot_hint }}">上传</button>
+      </summary>
+      {% if imgs %}
+        {% if slot_key == 'expression' %}
+        <div class="gslot-masonry">
+          {% for a in imgs %}
+          <figure class="gslot-item ratio-11">
+            <button class="shot" type="button" data-zoom="/assets/{{ a.asset_id }}"
+                    data-caption="表情 {{ loop.index }}/{{ imgs|length }}">
+              <img src="/assets/{{ a.asset_id }}" alt="表情 {{ loop.index }}" loading="lazy">
+            </button>
+            <form method="post" action="/assets/{{ a.asset_id }}/delete"
+                  onsubmit="return confirm('删除这张表情？')">
+              <button class="gslot-del" type="submit" title="删除">×</button>
+            </form>
+          </figure>
+          {% endfor %}
+        </div>
+        {% else %}
+        {% set a = imgs[0] %}
+        <figure class="gslot-item ratio-{{ '21' if slot_key == 'illustration' else ('11' if slot_key == 'avatar' else 'auto') }}">
+          <button class="shot" type="button" data-zoom="/assets/{{ a.asset_id }}"
+                  data-caption="{{ card.name }} · {{ slot_label }}">
+            <img src="/assets/{{ a.asset_id }}" alt="{{ card.name }} {{ slot_label }}" loading="lazy">
+          </button>
+          <form method="post" action="/assets/{{ a.asset_id }}/delete"
+                onsubmit="return confirm('删除{{ slot_label }}？')">
+            <button class="gslot-del" type="submit" title="删除">×</button>
+          </form>
+        </figure>
+        {% endif %}
+      {% else %}
+      <div class="gslot-empty">{{ slot_hint }}</div>
+      {% endif %}
+    </details>
+    {% endfor %}
+
+    {% set custom_imgs = gallery.customs|list + image_entries|list %}
+    <details class="gslot" {{ 'open' if custom_imgs else '' }}>
+      <summary class="gslot-head">
+        <span class="gslot-caret" aria-hidden="true"></span>
+        <span class="gslot-name">自定义图片</span>
+        {% if custom_imgs %}<span class="gslot-count">{{ custom_imgs|length }}</span>{% endif %}
+        <button class="btn btn-ghost btn-sm" type="button" data-upload
+                data-slot="custom" data-slot-label="自定义图片" data-need-title="1">添加</button>
+      </summary>
+      {% if custom_imgs %}
+      <div class="gslot-masonry">
+        {% for a in gallery.customs %}
+        <figure class="gslot-item">
+          <button class="shot" type="button" data-zoom="/assets/{{ a.asset_id }}"
+                  data-caption="{{ card.name }} · 自定义图片">
+            <img src="/assets/{{ a.asset_id }}" alt="自定义图片" loading="lazy">
+          </button>
+          <form method="post" action="/assets/{{ a.asset_id }}/delete"
+                onsubmit="return confirm('删除这张图片？')">
+            <button class="gslot-del" type="submit" title="删除">×</button>
+          </form>
+        </figure>
+        {% endfor %}
+        {% for e in image_entries %}
+        <figure class="gslot-item">
+          <button class="shot" type="button" data-zoom="/assets/{{ e.asset_id }}"
+                  data-caption="{{ e.title or '词条图片' }}">
+            <img src="/assets/{{ e.asset_id }}" alt="{{ e.title or '词条图片' }}" loading="lazy">
+          </button>
+          <figcaption class="gslot-cap">{{ e.title or '词条图片' }}</figcaption>
+          <form method="post" action="/assets/{{ e.asset_id }}/delete"
+                onsubmit="return confirm('删除「{{ e.title or '词条图片' }}」？')">
+            <button class="gslot-del" type="submit" title="删除">×</button>
+          </form>
+        </figure>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="gslot-empty">还没有自定义图片，点「添加」上传。</div>
+      {% endif %}
+    </details>
     </div>
     {% include "_field_map.html" %}
   </aside>
+
+  {# 上传弹窗：选择文件或 Ctrl+V 粘贴 #}
+  <dialog id="upload-dialog" class="upload-dialog" tabindex="-1">
+    <form method="post" action="/cards/{{ card.card_id }}/gallery"
+          enctype="multipart/form-data" id="upload-form">
+      <div class="gslot-head">
+        <strong id="upload-title">上传图片</strong>
+        <button class="gslot-del" type="button" data-close-upload
+                style="position:static;opacity:1" title="关闭">×</button>
+      </div>
+      <input type="hidden" name="slot" id="upload-slot" value="custom">
+      <p class="muted" id="upload-hint" style="margin:.2rem 0 0"></p>
+      <input type="text" name="title" id="upload-name" placeholder="图片标题（自定义图片）"
+             style="margin-top:8px" hidden>
+      <label class="paste-zone" id="paste-zone" for="upload-file">
+        <strong>点击选择图片、拖拽图片到这里，或 Ctrl+V 粘贴</strong>
+        <span class="muted" id="paste-status"></span>
+      </label>
+      <input type="file" name="file" id="upload-file" accept="image/*" hidden>
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" type="submit">上传</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 {% endblock %}

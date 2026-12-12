@@ -1,6 +1,9 @@
 {
   "name": "soundsea",
   "private": true,
+  "dependencies": {
+    "three": "0.180.0"
+  },
   "scripts": {
     "dev": ".venv\\Scripts\\python.exe -m soundsea serve --env app.env --reload"
   }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f3f9fe">
   <title>{% block title %}声海回廊{% endblock %}</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/app.css?v={{ static_v }}">
 </head>
 <body>
 
@@ -22,6 +22,7 @@
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 5 3 3v2h-5v6l-1 2-1-2v-6H5v-2l3-3-1-5Z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 6V5A1.5 1.5 0 0 0 14 3.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h1"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><path d="M8 4.5H6.5A1.5 1.5 0 0 0 5 6v14a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 20V6a1.5 1.5 0 0 0-1.5-1.5H16"/><rect x="8" y="2.5" width="8" height="4" rx="1"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.2l2 2h7.8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9L17.5 7"/><path d="M10 11v5M14 11v5"/></symbol>
   <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 4v6h6"/><path d="M4.9 10A8 8 0 1 1 6 16.5"/></symbol>
@@ -53,6 +54,8 @@
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 7 3v6c0 4.4-3 8-7 9-4-1-7-4.6-7-9V6l7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-message" viewBox="0 0 24 24"><path d="M4 5.5h16v10.8H10l-6 4.2V5.5Z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+  <symbol id="i-grid-large" viewBox="0 0 24 24"><rect x="4" y="8.75" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="8.75" width="6.5" height="6.5" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".8"/><circle cx="4.5" cy="12" r=".8"/><circle cx="4.5" cy="18" r=".8"/></symbol>
 </svg>
 
 <header class="topbar">
@@ -73,15 +76,13 @@
   <nav class="mainnav" aria-label="主导航">
     <a class="navlink {% if active == 'cards' %}is-active{% endif %}" href="/cards">人设卡</a>
     <a class="navlink {% if active == 'modules' %}is-active{% endif %}" href="/modules">模组卡</a>
-    <a class="navlink {% if active == 'memories' %}is-active{% endif %}" href="/memories">记忆库</a>
-  </nav>
-
-  <div class="topbar-right">
-    <a class="settings-link {% if active == 'settings' %}is-active{% endif %}" href="/settings">
-      <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
-      <span>设置</span>
+    <a class="navlink {% if active == 'appearance' %}is-active{% endif %}" href="/appearance">外观</a>
+    <a class="navlink {% if active == 'poses' %}is-active{% endif %}" href="/poses">姿态</a>
+    <a class="navlink {% if active == 'memories' %}is-active{% endif %}" href="/memories">记忆</a>
+    <a class="navlink {% if active == 'settings' %}is-active{% endif %}" href="/settings">
+      <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>全局设置
     </a>
-  </div>
+  </nav>
 </header>
 
 {% if banner %}
@@ -110,7 +111,8 @@
   <img data-lightbox-img alt="">
 </dialog>
 
-<script src="/static/app.js?v={{ version }}" defer></script>
+<script src="/static/app.js?v={{ static_v }}" defer></script>
+<script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js"}}</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -5,6 +5,35 @@
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
+  /* ---------- 人设栏：文字列表 / 头像网格 ---------- */
+
+  const railList = $("#rail-list[data-rail-view]");
+  if (railList) {
+    const buttons = $$("[data-rail-view-button]");
+    let savedView = "list";
+    try {
+      savedView = window.localStorage.getItem("soundsea-card-rail-view") || "list";
+    } catch (err) {
+      savedView = "list";
+    }
+    const setView = (view, persist) => {
+      const selected = ["grid", "grid-4"].includes(view) ? view : "list";
+      railList.dataset.railView = selected;
+      buttons.forEach((button) => {
+        const active = button.dataset.railViewButton === selected;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      if (persist) {
+        try { window.localStorage.setItem("soundsea-card-rail-view", selected); } catch (err) { }
+      }
+    };
+    buttons.forEach((button) => {
+      button.addEventListener("click", () => setView(button.dataset.railViewButton, true));
+    });
+    setView(savedView, false);
+  }
+
   /* ---------- 分段视图 / 编辑模式 ---------- */
 
   $$("[data-tabs]").forEach((bar) => {
@@ -218,7 +247,15 @@
       sheet.toggleAttribute("data-editing", on);
       $$("input[name], textarea[name]", sheet).forEach((el) => {
         if (el.name === "change_note") return;
+        if (el.matches(".kv-k, .kv-v")) return; // 键值字段单独切，见下面
         el.readOnly = !on;
+      });
+      $$(".kv-field", sheet).forEach((field) => {
+        const view = $(".kv-view", field);
+        const edit = $(".kv-edit", field);
+        if (view) view.hidden = on;
+        if (edit) edit.hidden = !on;
+        $$(".kv-k, .kv-v", field).forEach((el) => { el.disabled = !on; });
       });
       $$("[data-edit-only]").forEach((el) => { el.hidden = !on; });
       if (readOnlyJson) readOnlyJson.hidden = on;
@@ -234,9 +271,15 @@
       window.setTimeout(autosizeAll, 0);
     };
 
+    // 键值行是运行时增删的，原生 form.reset() 恢复不了行数，取消编辑时
+    // 连同 input/textarea 原值一并换成页面加载时的快照
+    const kvRowsSnapshot = new Map();
+    $$("[data-kv-rows]", sheet).forEach((el) => kvRowsSnapshot.set(el, el.innerHTML));
+
     const cancelEdit = () => {
       const dirty = sheet.soundseaIsDirty && sheet.soundseaIsDirty();
       if (dirty && !window.confirm("放弃未保存的修改？")) return;
+      kvRowsSnapshot.forEach((html, el) => { el.innerHTML = html; });
       sheet.reset();
       if (jsonForm) jsonForm.reset();
       setEditing(false);
@@ -254,6 +297,48 @@
       });
     });
     $$("[data-edit-cancel]").forEach((b) => b.addEventListener("click", cancelEdit));
+
+    // 键值字段（亲密/一般行为反应）：加一行 / 删一行
+    sheet.addEventListener("click", (e) => {
+      const addBtn = e.target.closest("[data-kv-add]");
+      if (addBtn) {
+        e.preventDefault();
+        const field = addBtn.dataset.kvAdd;
+        const rows = $(`[data-kv-rows="${field}"]`, sheet);
+        if (!rows) return;
+        const row = document.createElement("div");
+        row.className = "kv-row";
+        row.innerHTML =
+          `<input type="text" name="${field}__k" placeholder="情境" class="kv-k">` +
+          `<textarea name="${field}__v" placeholder="反应" rows="1" data-autosize class="kv-v"></textarea>` +
+          `<button type="button" class="btn btn-ghost btn-sm kv-remove" data-kv-remove title="删除这一行" aria-label="删除这一行">` +
+          `<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg></button>`;
+        rows.appendChild(row);
+        $(".kv-k", row).focus({ preventScroll: true });
+        sheet.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
+      }
+      const removeBtn = e.target.closest("[data-kv-remove]");
+      if (removeBtn) {
+        e.preventDefault();
+        const row = removeBtn.closest(".kv-row");
+        const rows = row && row.parentElement;
+        if (row) row.remove();
+        if (rows && !rows.children.length) {
+          // 至少留一行空行，不然加不回去
+          const empty = document.createElement("div");
+          empty.className = "kv-row";
+          const field = rows.dataset.kvRows;
+          empty.innerHTML =
+            `<input type="text" name="${field}__k" placeholder="情境" class="kv-k">` +
+            `<textarea name="${field}__v" placeholder="反应" rows="1" data-autosize class="kv-v"></textarea>` +
+            `<button type="button" class="btn btn-ghost btn-sm kv-remove" data-kv-remove title="删除这一行" aria-label="删除这一行">` +
+            `<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg></button>`;
+          rows.appendChild(empty);
+        }
+        sheet.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
   }
 
   /* ---------- 样例卡：隐藏不关心的字段（仅存本机） ---------- */
@@ -424,6 +509,277 @@
         btn.disabled = false;
         if (btn.dataset.original) btn.textContent = btn.dataset.original;
       }, 6000);
+    });
+  });
+
+  /* ---------- 视觉栏上传弹窗（选择文件 / Ctrl+V 粘贴） ---------- */
+
+  const upDialog = $("#upload-dialog");
+  if (upDialog) {
+    const slotInput = $("#upload-slot", upDialog);
+    const titleEl = $("#upload-title", upDialog);
+    const hintEl = $("#upload-hint", upDialog);
+    const nameInput = $("#upload-name", upDialog);
+    const fileInput = $("#upload-file", upDialog);
+    const status = $("#paste-status", upDialog);
+    const upForm = $("#upload-form", upDialog);
+
+    const closeDialog = () => {
+      if (typeof upDialog.close === "function") upDialog.close();
+      else upDialog.removeAttribute("open");
+    };
+
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-upload]");
+      if (btn && upDialog.contains(btn) === false) {
+        e.preventDefault(); // 上传按钮在 <summary> 里：只开弹窗，不触发展开/收起
+        slotInput.value = btn.dataset.slot || "custom";
+        titleEl.textContent = "上传" + (btn.dataset.slotLabel || "图片");
+        hintEl.textContent = btn.dataset.slotHint || "";
+        nameInput.hidden = !btn.dataset.needTitle;
+        fileInput.value = "";
+        status.textContent = "";
+        if (typeof upDialog.showModal === "function") upDialog.showModal();
+        else upDialog.setAttribute("open", "");
+        upDialog.focus();
+      }
+      if (e.target.closest("[data-close-upload]")) closeDialog();
+    });
+    upDialog.addEventListener("click", (e) => {
+      if (e.target === upDialog) closeDialog();
+    });
+
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files.length) status.textContent = "已选择：" + fileInput.files[0].name;
+    });
+
+    // 粘贴即上传：从剪贴板取第一张图，塞进 file input 后直接提交
+    upDialog.addEventListener("paste", (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (!file) continue;
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          fileInput.files = dt.files;
+          status.textContent = "已粘贴图片，正在上传…";
+          upForm.requestSubmit();
+          e.preventDefault();
+          break;
+        }
+      }
+    });
+
+    // 拖拽上传：把图片文件拖进粘贴区即提交，与粘贴行为一致
+    const pasteZone = $("#paste-zone", upDialog);
+    if (pasteZone) {
+      const submitFiles = (files) => {
+        const file = [...(files || [])].find((f) => f.type && f.type.startsWith("image/"));
+        if (!file) {
+          status.textContent = "拖入的不是图片文件";
+          return;
+        }
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        fileInput.files = dt.files;
+        status.textContent = "已拖入图片，正在上传…";
+        upForm.requestSubmit();
+      };
+      ["dragenter", "dragover"].forEach((ev) =>
+        pasteZone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          pasteZone.classList.add("dragging");
+        }));
+      ["dragleave", "drop"].forEach((ev) =>
+        pasteZone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          pasteZone.classList.remove("dragging");
+        }));
+      pasteZone.addEventListener("drop", (e) => submitFiles(e.dataTransfer && e.dataTransfer.files));
+    }
+  }
+
+  /* ---------- 导入卡片：从剪贴板读取 JSON（复用文件通道，与选文件等价） ---------- */
+  $$("[data-import-paste]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const form = btn.closest("form");
+      const input = form && form.querySelector('input[type="file"]');
+      if (!form || !input) return;
+      let text = "";
+      try {
+        text = await navigator.clipboard.readText();
+      } catch (err) {
+        if (window.soundseaToast) window.soundseaToast("读不到剪贴板：浏览器拒绝了权限，请改用选择文件", "error");
+        return;
+      }
+      if (!text || !text.trim()) {
+        if (window.soundseaToast) window.soundseaToast("剪贴板是空的，先复制一段 JSON 再点这里", "info");
+        return;
+      }
+      const dt = new DataTransfer();
+      dt.items.add(new File([text], "clipboard.json", { type: "application/json" }));
+      input.files = dt.files;
+      form.requestSubmit();
+    });
+  });
+
+  /* ---------- 外观库：多入口图片导入与本地灵感篮 ---------- */
+  const appearanceLibrary = $("[data-appearance-library]");
+  if (appearanceLibrary) {
+    const basketKey = "soundsea-appearance-basket";
+    const maximum = Number(appearanceLibrary.dataset.basketLimit) || 100;
+    const list = $("[data-basket-list]", appearanceLibrary);
+    const count = $("[data-basket-count]", appearanceLibrary);
+    const inputs = $("[data-basket-inputs]", appearanceLibrary);
+    const submit = $("[data-basket-submit]", appearanceLibrary);
+    const clear = $("[data-basket-clear]", appearanceLibrary);
+    let basket = [];
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(basketKey) || "[]");
+      if (Array.isArray(stored)) {
+        basket = stored.filter((item) => item && typeof item.id === "string" &&
+          typeof item.title === "string").slice(0, maximum);
+      }
+    } catch (err) { basket = []; }
+
+    const renderBasket = () => {
+      list.replaceChildren();
+      basket.forEach((item) => {
+        const row = document.createElement("li");
+        const title = document.createElement("span");
+        title.textContent = item.title;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "appearance-basket-remove";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", "从灵感篮移除 " + item.title);
+        remove.addEventListener("click", () => {
+          basket = basket.filter((entry) => entry.id !== item.id);
+          persistBasket();
+        });
+        row.append(title, remove);
+        list.append(row);
+      });
+      count.textContent = String(basket.length);
+      submit.disabled = basket.length === 0 ||
+        !$('select[name="card_id"]', appearanceLibrary).value;
+      clear.disabled = basket.length === 0;
+      $$("[data-basket-pick]", appearanceLibrary).forEach((button) => {
+        const selected = basket.some((item) => item.id === button.dataset.basketPick);
+        button.classList.toggle("is-picked", selected);
+        button.setAttribute("aria-pressed", String(selected));
+        button.title = selected ? "从灵感篮移除" : "加入灵感篮";
+        button.innerHTML = selected
+          ? '<svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>'
+          : '<svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>';
+      });
+      inputs.replaceChildren();
+      basket.forEach((item) => {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = "asset_id";
+        input.value = item.id;
+        inputs.append(input);
+      });
+    };
+    const persistBasket = () => {
+      try { window.localStorage.setItem(basketKey, JSON.stringify(basket)); } catch (err) { }
+      renderBasket();
+    };
+    $$("[data-basket-pick]", appearanceLibrary).forEach((button) => {
+      button.addEventListener("click", () => {
+        const id = button.dataset.basketPick;
+        if (basket.some((item) => item.id === id)) {
+          basket = basket.filter((item) => item.id !== id);
+        } else if (basket.length < maximum) {
+          basket.push({ id, title: button.dataset.title || "未命名素材" });
+        } else if (window.soundseaToast) {
+          window.soundseaToast("灵感篮最多暂存 " + maximum + " 项", "info");
+        }
+        persistBasket();
+      });
+    });
+    $('select[name="card_id"]', appearanceLibrary)?.addEventListener("change", renderBasket);
+    clear.addEventListener("click", () => { basket = []; persistBasket(); });
+    renderBasket();
+
+    const typeFilter = $("[data-appearance-type-filter]");
+    typeFilter?.addEventListener("change", () => {
+      const url = new URL(window.location.href);
+      if (typeFilter.value) url.searchParams.set("media_type", typeFilter.value);
+      else url.searchParams.delete("media_type");
+      url.searchParams.delete("page");
+      window.location.assign(url);
+    });
+    $("[data-private-filter]")?.addEventListener("change", (event) => {
+      const url = new URL(window.location.href);
+      if (event.currentTarget.checked) url.searchParams.set("include_private", "1");
+      else url.searchParams.delete("include_private");
+      url.searchParams.delete("page");
+      window.location.assign(url);
+    });
+
+    const setFiles = (input, files, append = true) => {
+      if (!input || !files || !files.length) return false;
+      const existing = append && input.multiple ? [...input.files] : [];
+      const accepted = [...files].filter((file) => file.type.startsWith("image/"));
+      const next = input.multiple ? [...existing, ...accepted] : accepted.slice(0, 1);
+      if (!next.length) return false;
+      const transfer = new DataTransfer();
+      next.slice(0, 6).forEach((file) => transfer.items.add(file));
+      input.files = transfer.files;
+      const form = input.closest("form");
+      const label = form?.querySelector('[data-file-name][for="' + input.id + '"]') ||
+        input.closest(".field")?.querySelector("[data-file-name]");
+      if (label) label.textContent = input.multiple
+        ? next.slice(0, 6).map((file) => file.name).join("、")
+        : next[0].name;
+      return true;
+    };
+    $$("[data-appearance-drop]").forEach((zone) => {
+      const input = zone.dataset.target
+        ? document.getElementById(zone.dataset.target)
+        : zone.closest("label")?.querySelector('input[type="file"]');
+      if (!input) return;
+      ["dragenter", "dragover"].forEach((name) => zone.addEventListener(name, (event) => {
+        event.preventDefault();
+        zone.classList.add("is-dragging");
+      }));
+      ["dragleave", "drop"].forEach((name) => zone.addEventListener(name, (event) => {
+        event.preventDefault();
+        zone.classList.remove("is-dragging");
+      }));
+      zone.addEventListener("drop", (event) => {
+        if (!setFiles(input, event.dataTransfer?.files) && window.soundseaToast) {
+          window.soundseaToast("请拖入图片文件", "info");
+        }
+      });
+    });
+    $$("[data-appearance-file], [data-appearance-sources]").forEach((input) => {
+      input.addEventListener("change", () => setFiles(input, input.files, false));
+    });
+    document.addEventListener("paste", (event) => {
+      const files = [...(event.clipboardData?.items || [])]
+        .filter((item) => item.type.startsWith("image/"))
+        .map((item) => item.getAsFile()).filter(Boolean);
+      if (!files.length) return;
+      const activeForm = document.activeElement?.closest("form");
+      let target = document.activeElement?.matches('input[type="file"]')
+        ? document.activeElement
+        : activeForm?.querySelector("[data-appearance-sources]");
+      if (!target) target = $("#appearance-main-file");
+      if (!setFiles(target, files)) return;
+      event.preventDefault();
+      const status = target.closest("form")?.querySelector("[data-appearance-upload-status]");
+      if (status) status.textContent = target.multiple ? "来源参考图已粘贴" : "主图已粘贴";
+    });
+  }
+
+  $$("[data-appearance-unlink]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (!window.confirm("从这张人设卡移除此素材引用？")) event.preventDefault();
     });
   });
 })();

@@ -92,6 +92,19 @@ def list_cards(conn: sqlite3.Connection, q: str = "", source_type: str = "",
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def list_avatars(conn: sqlite3.Connection, card_ids: list[str]) -> dict[str, str]:
+    """批量取每张卡的视觉图（avatar 槽最新一张），供列表页当头像用。"""
+    if not card_ids:
+        return {}
+    marks = ",".join("?" for _ in card_ids)
+    rows = conn.execute(
+        f"SELECT card_id, asset_id, MAX(created_at) FROM card_assets"
+        f" WHERE kind='avatar' AND card_id IN ({marks}) GROUP BY card_id",
+        card_ids,
+    ).fetchall()
+    return {r["card_id"]: r["asset_id"] for r in rows}
+
+
 # ---------------------------------------------------------------- 样例卡
 
 SAMPLE_CARD_ID = "card-sample"
@@ -150,10 +163,41 @@ def set_pinned(conn: sqlite3.Connection, card_id: str, pinned: bool) -> None:
     conn.commit()
 
 
+def set_private(conn: sqlite3.Connection, card_id: str, private: bool) -> None:
+    conn.execute(
+        "UPDATE cards SET is_private=?, updated_at=? WHERE card_id=?",
+        (int(private), utcnow(), card_id),
+    )
+    conn.commit()
+
+
 def set_group(conn: sqlite3.Connection, card_id: str, group: str | None) -> None:
     group = (group or "").strip()
     conn.execute("UPDATE cards SET group_name=? WHERE card_id=?", (group or None, card_id))
     conn.commit()
+
+
+def rename_group(conn: sqlite3.Connection, old_name: str, new_name: str) -> int:
+    old_name, new_name = old_name.strip(), new_name.strip()
+    if not old_name or old_name == UNGROUPED:
+        raise ValueError("只能重命名已有分组")
+    if not new_name or len(new_name) > 80:
+        raise ValueError("分组名称需为 1 到 80 个字符")
+    if old_name == new_name:
+        return 0
+    exists = conn.execute(
+        "SELECT 1 FROM cards WHERE deleted_at IS NULL AND TRIM(group_name)=? LIMIT 1",
+        (new_name,),
+    ).fetchone()
+    if exists:
+        raise ValueError("已有同名分组，重命名不会合并分组")
+    conn.execute(
+        "UPDATE cards SET group_name=? WHERE TRIM(group_name)=?",
+        (new_name, old_name),
+    )
+    count = conn.execute("SELECT changes()").fetchone()[0]
+    conn.commit()
+    return count
 
 
 def soft_delete(conn: sqlite3.Connection, card_id: str) -> None:
@@ -284,6 +328,47 @@ def get_asset(conn: sqlite3.Connection, asset_id: str) -> dict | None:
         "SELECT * FROM card_assets WHERE asset_id=?", (asset_id,)
     ).fetchone()
     return dict(row) if row else None
+
+
+def delete_asset(conn: sqlite3.Connection, assets_dir: Path, asset_id: str) -> None:
+    """删除资源：DB 记录 + 磁盘文件；顺带清理引用它的词条，避免悬空引用。"""
+    row = get_asset(conn, asset_id)
+    if row is None:
+        return
+    conn.execute("DELETE FROM card_entries WHERE asset_id=?", (asset_id,))
+    conn.execute("DELETE FROM card_assets WHERE asset_id=?", (asset_id,))
+    conn.commit()
+    path = assets_dir / row["rel_path"]
+    if path.exists():
+        path.unlink()
+
+
+def list_gallery(conn: sqlite3.Connection, card_id: str) -> dict:
+    """视觉栏四槽位 + 自定义区。avatar/portrait/illustration 取最新一张，
+    expression 按时间正序全部返回，custom 为自定义图片。
+    被词条引用的资源归词条区展示，不进自定义区，避免重复。"""
+    linked = {
+        r["asset_id"]
+        for r in conn.execute(
+            "SELECT asset_id FROM card_entries WHERE card_id=? AND asset_id IS NOT NULL",
+            (card_id,),
+        ).fetchall()
+    }
+    gallery = {"avatar": None, "portrait": None, "illustration": None,
+               "expressions": [], "customs": []}
+    rows = conn.execute(
+        "SELECT asset_id, kind, mime, created_at FROM card_assets WHERE card_id=?"
+        " ORDER BY created_at", (card_id,),
+    ).fetchall()
+    for a in rows:
+        kind = a["kind"]
+        if kind in ("avatar", "portrait", "illustration"):
+            gallery[kind] = dict(a)  # 后到的覆盖，取最新
+        elif kind == "expression":
+            gallery["expressions"].append(dict(a))
+        elif kind == "custom" or (kind == "image" and a["asset_id"] not in linked):
+            gallery["customs"].append(dict(a))
+    return gallery
 
 
 # ---------------------------------------------------------------- 词条

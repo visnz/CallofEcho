@@ -1,5 +1,6 @@
 """验证：迁移 → 两个模组导入 → 页面 → 框架 JSON 回填。"""
 import io
+import os
 import json
 import re
 import sys
@@ -7,7 +8,7 @@ import zipfile
 
 import httpx
 
-BASE = "http://127.0.0.1:7100"
+BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:7100")
 c = httpx.Client(follow_redirects=False)
 
 # 0. 迁移后版本

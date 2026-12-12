@@ -19,10 +19,12 @@ V3_SPEC_VERSION = "3.0"
 # 通用顶层字段（主库规范）
 CORE_TEXT = [
     "name", "nickname", "species", "gender", "identity", "age",
+    "birthday",
     "appearance", "background", "personality", "speech_style",
     "description", "scenario", "first_mes", "mes_example",
     "player_relationship", "player_address", "player_calls_character",
-    "intimacy_response", "creator_notes", "creator", "character_version",
+    "intimacy_response", "behavior_response",
+    "creator_notes", "creator", "character_version",
     "system_prompt", "post_history_instructions",
 ]
 CORE_LIST = ["alternate_greetings", "tags", "custom_fields"]
@@ -38,9 +40,13 @@ V3_FIELDS = [
 # 通用字段 → extensions.garden 的映射（V3 导出时重建）
 GARDEN_KEYS = [
     "identity", "species", "gender", "appearance", "background",
+    "birthday",
     "speech_style", "player_relationship", "player_address",
-    "player_calls_character", "intimacy_response", "custom_fields", "life_form",
+    "player_calls_character", "intimacy_response", "behavior_response",
+    "custom_fields", "life_form",
 ]
+# V3 标准的可选顶层键：不在通用模型里，但属于规范，导入时原样保留而非判为未知键
+V3_OPTIONAL = {"assets", "group_only_greetings", "creation_date", "modification_date"}
 
 
 def empty_payload() -> dict:
@@ -64,6 +70,7 @@ SAMPLE_TEXT = {
     "gender": "性别，按角色自己的设定写，不必拘泥于男女。示例：女",
     "identity": "一句话说清这个人是谁、做什么。示例：海边小镇旧书店的店主，晚上兼职写雨天专栏",
     "age": "年龄或生命阶段。长寿种族、转生者可以写「外表二十出头，实际一百多岁」。示例：二十三岁",
+    "birthday": "生日，只有可靠来源确认后填写；未知时留空。示例：4 月 1 日",
     "appearance": (
         "外貌与穿着，写别人第一眼会注意到的东西：发型发色、身形、常穿的衣服、标志性的小特征。\n"
         "可以带一点气质描写，但性格不要写在这里。\n"
@@ -98,7 +105,22 @@ SAMPLE_TEXT = {
     "player_relationship": "与玩家的初始关系：两人一开始是什么关系、了解多少、有没有共同经历。示例：第一次见面的陌生客人，彼此没有印象。",
     "player_address": "角色怎么称呼玩家，可以写关系变化后的叫法。示例：客人，熟了之后叫名字",
     "player_calls_character": "玩家一般怎么称呼角色。示例：老板 / 小例",
-    "intimacy_response": "亲密行为反应：被靠近、被触碰、被夸奖时角色会怎么反应，写角色自己的反应方式和底线。示例：被突然靠近会僵住，耳朵先红；不会明说，但不会躲开。",
+    "intimacy_response": (
+        "亲密行为反应：与好感度挂钩的互动反应——靠近、触碰、夸奖、赠送这类会影响关系的互动，"
+        "角色会怎么反应、底线在哪。不限于恋爱，动物伙伴、契约对象都可以有。\n"
+        "逐行写「阶段｜反应」，保存后显示成键值对照表。示例：\n"
+        "初识｜保持一臂距离，客气但话少\n"
+        "熟悉之后｜会主动走靠近的一侧，递东西时指尖不躲\n"
+        "被突然抱住｜会僵住，耳朵先红；不躲开，但也不回应"
+    ),
+    "behavior_response": (
+        "一般行为反应：与好感度无关的、角色在普通情境下的习惯性反应，"
+        "例如疲惫、犹豫、被打断、遇到突发状况时的表现。\n"
+        "逐行写「情境｜反应」，保存后显示成键值对照表。示例：\n"
+        "疲惫时｜话变得更短，会找地方先坐下\n"
+        "被打断说话｜停下来听完，再接着自己刚才的句子\n"
+        "下雨｜先把怕湿的东西收进怀里，再自己找屋檐"
+    ),
     "creator_notes": "创作者备注写给编辑者和使用者看的说明：设计思路、使用建议、版本改动。不会注入对话。",
     "creator": "作者名或署名。示例：你的名字",
     "character_version": "卡片自己的版本号，改动较大时手动递增。示例：1.0",
@@ -134,6 +156,87 @@ def sample_payload() -> dict:
     return payload
 
 
+def parse_kv_lines(text: str) -> list[tuple[str, str]] | None:
+    """「键｜值」逐行格式 → 键值对列表。每个非空行都含分隔符才算可解析，
+    否则返回 None（按普通长文本呈现）。分隔符接受全角｜和半角 |。"""
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    pairs = []
+    for line in lines:
+        for sep in ("｜", "|"):
+            if sep in line:
+                k, _, v = line.partition(sep)
+                pairs.append((k.strip(), v.strip()))
+                break
+        else:
+            return None
+    return pairs
+
+
+# ---------------------------------------------------------------- 结构校验
+
+_TYPE_NAMES = {str: "字符串", list: "数组", dict: "对象",
+               int: "数字", float: "数字", bool: "布尔", type(None): "null"}
+
+
+def _type_name(v) -> str:
+    return _TYPE_NAMES.get(type(v), type(v).__name__)
+
+
+def validate_card(card: dict, *, require_name: bool = True,
+                  extra_known: set[str] | None = None) -> list[str]:
+    """校验 soundsea_card 结构，返回错误列表（空 = 通过）。
+
+    规则（对应导入事故复盘）：
+    - 未知键必须点名，不允许静默丢弃或塞进别处；
+    - name 缺失视为必填键缺失（导入时），编辑器保存可放宽；
+    - 文本字段必须是字符串，对象/数组写进文本字段要报类型不匹配；
+    - custom_fields 超过 12 项、缺 label/value 要明确报错；
+    - character_book.entries 缺 keys/content 要明确报错。
+    """
+    errors: list[str] = []
+    known = set(CORE_TEXT) | set(CORE_LIST) | {"character_book", "life_form", "extensions"}
+    known |= extra_known or set()
+    unknown = [k for k in card if k not in known]
+    if unknown:
+        errors.append("未知键：" + "、".join(sorted(unknown))
+                      + "（这些键不会被保存，请改放 extensions 或删除）")
+    if require_name and not (isinstance(card.get("name"), str) and card["name"].strip()):
+        errors.append("缺失必填键：name（角色名不能为空）")
+    for key in CORE_TEXT:
+        if key in card and card[key] is not None and not isinstance(card[key], str):
+            errors.append(f"字段类型不匹配：{key} 期望字符串，实际是{_type_name(card[key])}")
+    for key in CORE_LIST:
+        if key in card and card[key] is not None and not isinstance(card[key], list):
+            errors.append(f"字段类型不匹配：{key} 期望数组，实际是{_type_name(card[key])}")
+    cf = card.get("custom_fields")
+    if isinstance(cf, list):
+        if len(cf) > 12:
+            errors.append(f"custom_fields 超过 12 项（实际 {len(cf)} 项），超出部分不会被保存")
+        for i, f in enumerate(cf):
+            if not isinstance(f, dict) or not isinstance(f.get("label"), str) \
+                    or not isinstance(f.get("value"), str):
+                errors.append(f'custom_fields[{i}] 结构错误，需要 {{"label": 字符串, "value": 字符串}}')
+                break
+    cb = card.get("character_book")
+    if cb is not None:
+        if not isinstance(cb, dict):
+            errors.append(f"字段类型不匹配：character_book 期望对象，实际是{_type_name(cb)}")
+        else:
+            for i, e in enumerate(cb.get("entries") or []):
+                if not isinstance(e, dict) or not isinstance(e.get("keys"), list) \
+                        or not isinstance(e.get("content"), str):
+                    errors.append(f"character_book.entries[{i}] 缺少 keys（数组）或 content（字符串）")
+                    break
+    return errors
+
+
+def _raise_if_errors(errors: list[str]) -> None:
+    if errors:
+        raise ValueError("；".join(errors))
+
+
 def lift_payload(payload: dict) -> dict:
     """旧结构（garden 扩展内嵌通用字段）→ 通用顶层。幂等。"""
     ext = payload.get("extensions") or {}
@@ -156,12 +259,16 @@ def lift_payload(payload: dict) -> dict:
 # ---------------------------------------------------------------- V3 适配器
 
 def parse_v3(raw: dict, source_card_id: str, source_revision: str) -> dict:
-    """V3 JSON → 通用 payload。缺省/空值/数组顺序原样保留。"""
+    """V3 JSON → 通用 payload。结构不符直接拒绝，不做尽力填充。"""
     if raw.get("spec") != V3_SPEC:
-        raise ValueError(f"不支持的 spec: {raw.get('spec')!r}，需要 {V3_SPEC}")
+        raise ValueError(f"缺少或不匹配的 spec：{raw.get('spec')!r}，需要 {V3_SPEC!r}")
+    if raw.get("spec_version") != V3_SPEC_VERSION:
+        raise ValueError(f"spec_version 不匹配：{raw.get('spec_version')!r}，需要 {V3_SPEC_VERSION!r}")
     data = raw.get("data")
     if not isinstance(data, dict):
-        raise ValueError("缺少 data 字段")
+        raise ValueError("缺少 data 字段（期望对象）")
+    # 顶层键类型校验：映射前先查 data，再查映射后的 payload（覆盖 garden 扩展来源）
+    errors = validate_card(data, extra_known=V3_OPTIONAL)
     payload = empty_payload()
     for field in V3_FIELDS:
         if field in data:
@@ -171,6 +278,8 @@ def parse_v3(raw: dict, source_card_id: str, source_revision: str) -> dict:
     for key in GARDEN_KEYS:
         if key in garden:
             payload[key] = garden[key]
+    errors += validate_card(payload, extra_known=set())
+    _raise_if_errors(errors)
     extra_garden = {k: v for k, v in garden.items() if k not in GARDEN_KEYS and k != "version"}
     soundsea = ext.get("soundsea") or {"version": "1.0"}
     if isinstance(soundsea, dict):
@@ -179,6 +288,10 @@ def parse_v3(raw: dict, source_card_id: str, source_revision: str) -> dict:
         src.setdefault("card_id", source_card_id)
         src.setdefault("revision", source_revision)
     payload["extensions"] = {"garden": extra_garden or {"version": "1.0"}, "soundsea": soundsea}
+    v3_extra = {k: data[k] for k in V3_OPTIONAL if k in data}
+    if v3_extra:
+        # V3 标准可选键（group_only_greetings / assets / 日期等）原样保留，导出时还原
+        payload["extensions"]["v3_extra"] = v3_extra
     return payload
 
 
@@ -186,6 +299,10 @@ def build_v3(payload: dict) -> dict:
     """通用 payload → 完整 V3 JSON。appearance/background 合入 description，
     同时通过 extensions.garden 保留可还原分栏。"""
     data = {k: payload[k] for k in V3_FIELDS if payload.get(k) not in (None, "", [])}
+    v3_extra = (payload.get("extensions") or {}).get("v3_extra") or {}
+    for k in V3_OPTIONAL:
+        if k in v3_extra:
+            data[k] = v3_extra[k]
     if "description" not in data:
         parts = [payload.get("appearance", ""), payload.get("background", "")]
         merged = "\n\n".join(p for p in parts if p)
@@ -206,6 +323,35 @@ def build_v3(payload: dict) -> dict:
 
 # ---------------------------------------------------------------- 框架 JSON
 
+_FRAME_FORMAT_RULE = (
+    "【格式硬要求】card 下每个文本字段必须是【一个字符串】："
+    "不允许嵌套对象、不允许数组（tags / alternate_greetings / custom_fields 三个数组字段除外）。"
+    "某个字段内容较多时，用换行和「小标题：内容」的形式组织在同一个字符串里，"
+    "例如 appearance 里可以写「发型：白色长发\\n眼睛：淡红」。"
+    "填完后原样返回完整 JSON，不要修改 spec / spec_version。"
+)
+
+SAMPLE_RESEARCH_INSTRUCTIONS = """请为角色「{{角色名}}」（出自《{{作品名}}》）搜集资料，并整理成一份可直接写角色卡的资料包。
+
+百科页面只够定位角色，不足以支撑有立体度的角色卡。资料需覆盖四层来源，缺少任何一层时说明原因：
+A. 百科与数据库：萌娘百科、百度百科、维基百科（中日英）、Bangumi、AniList、AniDB、AniBase、ANIHK、作品官方角色页。核对姓名与别名、CV、年龄/年级、身高、血型、生日、外貌、身份和官方性格关键词。
+B. 评论与解读：Bangumi 长评、豆瓣影评/剧评、知乎、B站专栏、贴吧精品贴、微博/小红书角色分析、日文个人博客与讨论、Reddit、MyAnimeList 讨论。整理喜恶评价、标签、误解、人物对照、高光和转折。
+C. 原作与官方资料：漫画/小说原文、公式书、设定集、官方账号、动画分集剧情。查找具体场景、台词与心理独白、行为习惯和关系变化节点。
+D. 二手创作：AI 角色站、角色扮演站和同人创作只用于了解常见写法及偏差，其中设定不得作为事实。
+
+交叉核验关键事实，尽可能用两个独立来源印证。数据库与原作/官方冲突时以原作和官方为准，并记录冲突。找不到可靠来源的资料留空或标记「未确认」，不要补看似合理的值。生日等资料要注明来源和不确定性。
+
+每条关键事实和代表性评价都记录来源标题、作者或发布方、平台、链接、日期及其支持的结论。评论用于呈现观众评价，不得写成原作设定；区分较广泛共识与少数观点。不得编造台词、引用、链接、统计或共识。非原作原文的台词须标注「风格示意，非原作原文」。受限内容标注无法访问，不据此下确定结论。
+
+输出资料包，包含基本资料及确认状态、外貌、由具体行为支撑的性格与动机、关键经历、人物关系、经典场景、评价光谱、冲突和未确认项、来源清单。避免只写剧情摘要或形容词。
+
+【字段边界】判断标准是「这一栏里每句话是不是只属于这一栏」。identity 只写身份标签；age 只写年龄或生命阶段；birthday 写生日；appearance 只写看得见的外貌和穿着；background 写经历和成长环境；personality 写有行为依据的稳定倾向；speech_style 写语气、语速、口癖和说话示例；description 是整体印象与世界观位置的兜底总述；scenario 只写故事开始时的时间、地点、在场者和刚发生的事；player_relationship 只写角色与 {{user}} 的关系及共同经历；creator_notes 写资料来源、时间线、口径冲突、使用建议和资料空白；custom_fields 只放没有专门字段承载且不与其他栏重复的资料项，例如星座或血型。每项信息只写一次。
+
+最容易越界的四种写法：身份栏写成人物小传；外貌栏混入人气评价或性格；情境栏塞入时间线与自由度说明；关系栏写角色尚未表达的内心变化。写完自查：身份栏删掉所有形容词后还剩什么？外貌栏有没有看不见的东西？说明性文字是不是都进了创作者备注？
+
+将已核实资料填入 card 对应字段，并在 card.creator_notes 中简要列出主要来源、其支持的结论、分歧及资料空白。未知内容留空，不要保留范例说明。"""
+
+
 def scaffold() -> dict:
     """发给 AI 的空框架。AI 填写 card 下字段后原样返回，导入回来。"""
     return {
@@ -213,18 +359,22 @@ def scaffold() -> dict:
         "spec_version": SPEC_VERSION,
         "_instructions": (
             "把本文件连同角色资料发给 AI，请它把信息提炼填写到 card 下对应字段；"
-            "不要修改 spec / spec_version / extensions；填不出的字段留空字符串或空数组；"
-            "自定义字段（custom_fields）最多 12 项；填完原样返回完整 JSON。"
+            "填不出的字段留空字符串或空数组；自定义字段（custom_fields）最多 12 项。"
+            + _FRAME_FORMAT_RULE
         ),
         "card": {k: ("" if k in CORE_TEXT else []) for k in CORE_TEXT + CORE_LIST}
                 | {"character_book": None, "life_form": None},
     }
 
 
-def sample_framework() -> dict:
+def sample_framework(love_example: dict | None = None) -> dict:
     """带写作引导的框架 JSON：交给别的 agent 填写，填完用「导入卡片 → 框架 JSON」导回。"""
     card = sample_payload()
     card.pop("extensions", None)
+    love_card = (love_example or {}).get("card") or {}
+    for key in ("intimacy_response", "custom_fields"):
+        if key in love_card:
+            card[key] = love_card[key]
     return {
         "spec": SPEC,
         "spec_version": SPEC_VERSION,
@@ -233,21 +383,27 @@ def sample_framework() -> dict:
             "不是真实资料。请根据用户提供的角色资料，把每个字段改写成该角色的真实内容；"
             "说明里提到的 {{user}} / {{char}} 占位符照常保留。"
             "资料里没有的字段留空字符串或空数组，不要保留说明文字。"
+            "顶层 research_instructions 是资料搜集提示，请先执行并保留该字段原文；把来源和依据整理进 card.creator_notes。"
+            "intimacy_response 和「能增加亲密感的行为」内含恋爱互动参考，请按角色资料和性格挑选、改写，不要把所有示例都当作角色事实保留。"
             "tags、alternate_greetings、custom_fields（最多 12 项，每项 label + value）、"
-            "character_book、life_form 同理。不要修改 spec / spec_version。"
-            "填完后原样返回完整 JSON。"
+            "character_book、life_form 同理。"
+            + _FRAME_FORMAT_RULE
         ),
+        "research_instructions": SAMPLE_RESEARCH_INSTRUCTIONS,
         "card": card,
     }
 
 
 def parse_framework(raw: dict) -> dict:
-    """AI 回填的框架 JSON → 通用 payload。"""
+    """AI 回填的框架 JSON → 通用 payload。结构不符直接拒绝，不做尽力填充。"""
     if raw.get("spec") != SPEC:
-        raise ValueError(f"不支持的 spec: {raw.get('spec')!r}，需要 {SPEC}")
+        raise ValueError(f"缺少或不匹配的 spec：{raw.get('spec')!r}，需要 {SPEC!r}")
+    if raw.get("spec_version") != SPEC_VERSION:
+        raise ValueError(f"spec_version 不匹配：{raw.get('spec_version')!r}，需要 {SPEC_VERSION!r}")
     card = raw.get("card")
     if not isinstance(card, dict):
-        raise ValueError("缺少 card 字段")
+        raise ValueError("缺少 card 字段（期望对象）")
+    _raise_if_errors(validate_card(card))
     payload = empty_payload()
     for key in CORE_TEXT + CORE_LIST + CORE_OBJ[:2]:
         if key in card:
@@ -257,6 +413,132 @@ def parse_framework(raw: dict) -> dict:
         "garden": ext.get("garden") or {"version": "1.0"},
         "soundsea": ext.get("soundsea") or {"version": "1.0", "source": {"card_id": "", "revision": ""}},
     }
+    return payload
+
+
+# ---------------------------------------------------------------- 自由 JSON（AI 车卡）
+
+# 顶层键 → 通用字段。AI 自由车卡时键名漂移很常见，这里把常见别名都认下来。
+FREEFORM_FIELD_MAP = {
+    "name": "name", "名字": "name", "姓名": "name",
+    "nickname": "nickname", "昵称": "nickname", "alias": "nickname",
+    "species": "species", "种族": "species",
+    "gender": "gender", "性别": "gender",
+    "age": "age", "年龄": "age",
+    "identity": "identity", "身份": "identity",
+    "appearance": "appearance", "外貌": "appearance", "外观": "appearance",
+    "background": "background", "背景": "background",
+    "personality": "personality", "性格": "personality",
+    "speech": "speech_style", "speech_style": "speech_style",
+    "说话方式": "speech_style", "口吻": "speech_style",
+    "description": "description", "人设": "description", "简介": "description",
+    "scenario": "scenario", "canvas": "scenario", "情境": "scenario", "世界观": "scenario",
+    "first_mes": "first_mes", "开场": "first_mes", "开场白": "first_mes",
+    "behavior": "behavior_response", "behavior_response": "behavior_response",
+    "一般行为反应": "behavior_response", "行为习惯": "behavior_response",
+    "examples": "mes_example", "mes_example": "mes_example",
+    "示例": "mes_example", "示例对话": "mes_example",
+    "creator_notes": "creator_notes", "notes": "creator_notes", "备注": "creator_notes",
+}
+FREEFORM_LIST_MAP = {"tags": "tags", "标签": "tags",
+                     "alternate_greetings": "alternate_greetings", "备选开场": "alternate_greetings"}
+# 认不得的顶层节 → 自定义字段时的中文标题（没有就用原键名）
+FREEFORM_LABELS = {
+    "behavior": "行为反应", "refusals": "拒绝与底线", "relations": "关系",
+    "secrets": "秘密", "tone": "语气基调", "assets": "素材备注",
+    "open_questions": "待定事项", "quirks": "小怪癖", "likes": "喜好",
+    "dislikes": "厌恶", "skills": "能力", "items": "随身物品",
+}
+# 纯粹的文件元信息：不进字段，记到 extensions.soundsea.freeform_meta 留痕
+FREEFORM_META_KEYS = {"card_version", "updated", "created", "version", "author"}
+
+
+def _flatten(value, _depth: int = 0) -> str:
+    """嵌套结构 → 可读文本。标量直出；列表逐条；对象逐行「键：值」。"""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, list):
+        parts = [p for p in (_flatten(v, _depth + 1) for v in value) if p]
+        if all("\n" not in p for p in parts):
+            return "\n".join("· " + p for p in parts)
+        return "\n\n".join(parts)
+    if isinstance(value, dict):
+        lines = []
+        for k, v in value.items():
+            flat = _flatten(v, _depth + 1).strip()
+            if not flat:
+                continue
+            lines.append(f"{k}：\n{flat}" if "\n" in flat else f"{k}：{flat}")
+        return "\n".join(lines)
+    return str(value)
+
+
+def parse_freeform(raw: dict) -> dict:
+    """自由格式 JSON（AI 车卡）→ 通用 payload。
+
+    认得的键进对应字段（嵌套结构展平成可读文本），认不得的整节进自定义字段，
+    元信息进 extensions 留痕——信息不丢，也不需要人工逐张映射。
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("顶层必须是 JSON 对象")
+    src = raw.get("card") if isinstance(raw.get("card"), dict) else raw
+    payload = empty_payload()
+    customs: list[dict] = []
+    meta: dict = {}
+    # identity 对象里的 name / nickname 先提出来（AI 车卡最常见的结构）
+    ident = src.get("identity")
+    if isinstance(ident, dict):
+        for alias in ("name", "名字", "姓名"):
+            if isinstance(ident.get(alias), str) and ident[alias].strip():
+                payload["name"] = ident[alias].strip()
+                break
+        for alias in ("nickname", "昵称", "alias"):
+            if isinstance(ident.get(alias), str) and ident[alias].strip():
+                payload["nickname"] = ident[alias].strip()
+                break
+    for key, value in src.items():
+        if key in ("spec", "spec_version", "_instructions", "card"):
+            continue
+        if key in FREEFORM_META_KEYS:
+            meta[key] = value
+            continue
+        if key in FREEFORM_LIST_MAP:
+            field = FREEFORM_LIST_MAP[key]
+            if isinstance(value, list):
+                payload[field] = [str(v) for v in value if str(v).strip()]
+            continue
+        field = FREEFORM_FIELD_MAP.get(key)
+        if field == "identity" and isinstance(value, dict):
+            # 名字/昵称已单独提取，展平时不再重复出现
+            value = {k: v for k, v in value.items()
+                     if k not in ("name", "名字", "姓名", "nickname", "昵称", "alias")}
+        if field in ("name", "nickname"):
+            if isinstance(value, str) and value.strip():
+                payload[field] = value.strip()
+            continue
+        text = _flatten(value).strip()
+        if not text:
+            continue
+        if field:
+            payload[field] = f"{payload[field]}\n{text}" if payload[field] else text
+        else:
+            customs.append({"label": FREEFORM_LABELS.get(key, key), "value": text})
+    if len(customs) > 12:
+        raise ValueError(
+            f"映射后有 {len(customs)} 个无法归类的节（{ '、'.join(c['label'] for c in customs) }），"
+            "超过自定义字段 12 个上限，请先在源文件里合并相近的节")
+    payload["custom_fields"] = customs
+    if meta:
+        payload["extensions"]["soundsea"] = {"version": "1.0", "freeform_meta": meta}
+    _raise_if_errors(validate_card(
+        payload, extra_known=None,
+        require_name=True))
     return payload
 
 

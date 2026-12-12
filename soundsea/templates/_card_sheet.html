@@ -52,9 +52,10 @@
     <section class="sheet-group">
       <h2 class="sheet-h">{{ group_title }}</h2>
       <div class="form-grid">
-        {% for key, label in fields %}
-        {% set wide = key in wide_fields %}
-        <label class="field sheet-field {% if wide or key in full_fields %}span-2{% endif %}"
+        {# 先排短字段（input），再排长文本（textarea）：同类相邻，
+           避免「长空对短空」互相撑出大片留白 #}
+        {% for key, label in fields if key not in wide_fields %}
+        <label class="field sheet-field {% if key in full_fields %}span-2{% endif %}"
                id="f-{{ key }}" data-field="{{ key }}">
           <span class="field-label">{{ label }}
             {% if is_sample %}
@@ -63,16 +64,79 @@
             </button>
             {% endif %}
           </span>
-          {% if wide %}
-          <textarea name="{{ key }}" rows="{{ 5 if key in ('description', 'background') else 3 }}"
-                    data-autosize placeholder="未填写" {% if not editing %}readonly{% endif %}>{{ p.get(key, '') }}</textarea>
-          {% else %}
           <input type="text" name="{{ key }}" value="{{ p.get(key, '') }}"
                  placeholder="未填写" {% if not editing %}readonly{% endif %}>
-          {% endif %}
         </label>
         {% endfor %}
       </div>
+      {# 长文本走报栏式双列：字段不被截断，但按顺序在两列间流动，
+         长短互补填空，不再出现「一列超长一列全空」。
+         键值字段（亲密/一般行为反应）单独整行展示成情境/反应两列条目，
+         不跟着进双列报栏（否则一组情境｜反应从中间断行）。 #}
+      <div class="form-grid-long">
+        {% for key, label in fields if key in wide_fields and key not in kv_fields %}
+        <label class="field sheet-field" id="f-{{ key }}" data-field="{{ key }}">
+          <span class="field-label">{{ label }}
+            {% if is_sample %}
+            <button type="button" class="eye" data-hide-field="{{ key }}" title="隐藏这个字段" aria-label="隐藏{{ label }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+            </button>
+            {% endif %}
+          </span>
+          <textarea name="{{ key }}" rows="{{ 5 if key in ('description', 'background') else 3 }}"
+                    data-autosize placeholder="未填写" {% if not editing %}readonly{% endif %}>{{ p.get(key, '') }}</textarea>
+        </label>
+        {% endfor %}
+      </div>
+      {% for key, label in fields if key in kv_fields %}
+      {# 阅读态（<dl>）与编辑态（输入行）都原地渲染，靠 data-editing 切可见性，
+         跟「编辑」按钮纯前端切换、不刷新页面的机制对齐（input/textarea 字段
+         也是一直在 DOM 里，只是切 readonly）。 #}
+      {% set pairs = kv_pairs.get(key) %}
+      {% set fallback_pairs = [("", p.get(key))] if pairs is none and p.get(key) else [("", "")] %}
+      <div class="field sheet-field kv-field" id="f-{{ key }}" data-field="{{ key }}" data-kv="{{ key }}">
+        <span class="field-label">{{ label }}
+          <span class="hint">{{ '与好感度挂钩的互动' if key == 'intimacy_response' else '与好感度无关的习惯反应' }}，情境→反应</span>
+          {% if is_sample %}
+          <button type="button" class="eye" data-hide-field="{{ key }}" title="隐藏这个字段" aria-label="隐藏{{ label }}">
+            <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+          </button>
+          {% endif %}
+        </span>
+        <div class="kv-view" {% if editing %}hidden{% endif %}>
+          {% if pairs %}
+          <dl class="kv-list">
+            {% for k, v in pairs %}
+            <div class="kv-list-row"><dt>{{ k }}</dt><dd>{{ v }}</dd></div>
+            {% endfor %}
+          </dl>
+          {% else %}
+          <p class="kv-empty">{{ p.get(key) or '未填写' }}</p>
+          {% endif %}
+        </div>
+        <div class="kv-edit" {% if not editing %}hidden{% endif %}>
+          <div class="kv-rows" data-kv-rows="{{ key }}">
+            {% for k, v in (pairs or fallback_pairs) %}
+            <div class="kv-row">
+              <input type="text" name="{{ key }}__k" value="{{ k }}" placeholder="情境"
+                     class="kv-k" {% if not editing %}disabled{% endif %}>
+              <textarea name="{{ key }}__v" placeholder="反应" rows="1" data-autosize class="kv-v"
+                        {% if not editing %}disabled{% endif %}>{{ v }}</textarea>
+              <button type="button" class="btn btn-ghost btn-sm kv-remove" data-kv-remove title="删除这一行" aria-label="删除这一行">
+                <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
+              </button>
+            </div>
+            {% endfor %}
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm kv-add" data-kv-add="{{ key }}">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>加一行
+          </button>
+          {% if pairs is none and p.get(key) %}
+          <p class="form-note">原内容不是「情境｜反应」逐行格式，已按一行原文放进第一条反应里，保存后会改写成这个格式。</p>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
     </section>
     {% endfor %}
     <section class="sheet-group">

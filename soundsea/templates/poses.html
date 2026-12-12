@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}姿态库 · 声海回廊{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><span class="eyebrow">Pose Library</span><h1>姿态库</h1></div>
+  <span class="count">{{ total }} 项</span>
+</div>
+
+<details class="disclosure pose-settings">
+  <summary><span class="panel-title"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>素体与导入</span><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+  <div class="disclosure-body pose-settings-grid">
+    <form method="post" action="/poses/body/upload" enctype="multipart/form-data" class="pose-form">
+      <h2>共用蒙皮素体</h2>
+      <p class="muted">{{ body.filename if body else '尚未设置' }} · Mixamo 标准骨架</p>
+      <label class="field">替换素体 GLB<input type="file" name="file" accept="model/gltf-binary,.glb" required></label>
+      <button class="btn btn-secondary btn-sm" type="submit">上传素体</button>
+    </form>
+    <form method="post" action="/poses/upload" enctype="multipart/form-data" class="pose-form">
+      <h2>添加姿态卡</h2>
+      <label class="field">姿态名<input name="title" maxlength="120" required></label>
+      <label class="field">Mixamo 骨架或动画 GLB<input type="file" name="model" accept="model/gltf-binary,.glb" required></label>
+      <label class="field">卡片预览 PNG<input type="file" name="thumbnail" accept="image/png"></label>
+      <label class="field">参考图<input type="file" name="reference" accept="image/*"></label>
+      <label class="field">姿态描述<textarea name="description" rows="3"></textarea></label>
+      <label class="field">用途推荐<textarea name="suggested_use" rows="2"></textarea></label>
+      <label class="privacy-switch pose-private"><input type="checkbox" name="is_private" value="1"><span class="privacy-track" aria-hidden="true"></span><span>隐藏这张姿态卡</span></label>
+      <button class="btn btn-primary btn-sm" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>加入姿态库</button>
+    </form>
+  </div>
+</details>
+
+<form class="searchbar pose-search" method="get" action="/poses">
+  <label class="sr-only" for="pose-search">搜索姿态</label>
+  <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+  <input id="pose-search" name="q" value="{{ q }}" placeholder="搜索名称、描述或用途">
+  <label class="pose-private-filter"><input type="checkbox" name="include_private" value="true" {% if include_private %}checked{% endif %}>显示私密</label>
+  <button class="btn btn-secondary btn-sm" type="submit">搜索</button>
+</form>
+
+<div class="pose-workspace" data-pose-library data-selected="{{ selected }}" data-body-ready="{{ '1' if body_ready else '0' }}">
+  <section class="panel pose-stage" aria-label="姿态三维预览">
+    <div class="panel-head">
+      <div><h2 class="panel-title" data-pose-title>共用素体</h2><p class="panel-sub" data-pose-status>{{ '点击姿态卡载入预览' if body_ready else '先上传带骨架的 GLB 素体' }}</p></div>
+      <div class="pose-animation-controls" data-pose-controls hidden>
+        <select data-pose-clip aria-label="选择动画片段"></select>
+        <button class="btn btn-secondary btn-sm" type="button" data-pose-play title="播放动画" aria-label="播放动画">▶</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-pose-stop title="停止动画" aria-label="停止动画">■</button>
+      </div>
+    </div>
+    <div class="pose-viewport" data-pose-canvas data-body-url="/poses/body/model" data-ready="{{ '1' if body_ready else '0' }}">
+      <div class="pose-viewport-empty" data-pose-empty>{{ '正在准备三维视图' if body_ready else '上传素体后可在此预览姿态' }}</div>
+    </div>
+    <div class="pose-stage-foot"><span data-pose-bones></span><span>拖动旋转 · 滚轮缩放</span></div>
+  </section>
+
+  <section class="pose-catalog" aria-label="姿态卡列表">
+    {% for pose in poses %}
+    <article class="pose-card{% if pose.is_private %} is-private{% endif %}{% if pose.is_sample %} is-sample{% endif %}" data-pose-card data-id="{{ pose.pose_id }}" data-model-url="/poses/{{ pose.pose_id }}/model" data-title="{{ pose.title }}" data-clips="{{ pose.clip_count }}">
+      <button type="button" class="pose-preview-button" data-pose-load aria-label="预览 {{ pose.title }}">
+        {% if pose.thumbnail_path %}<img src="/poses/{{ pose.pose_id }}/thumbnail" alt="{{ pose.title }}骨架预览" loading="lazy">
+        {% else %}<span class="pose-placeholder"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>{% endif %}
+        {% if pose.reference_path %}<img class="pose-reference" src="/poses/{{ pose.pose_id }}/reference" alt="参考图：{{ pose.title }}" loading="lazy">{% endif %}
+        {% if pose.is_private %}<span class="tile-private"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
+      </button>
+      <div class="pose-card-content">
+        <div class="pose-card-title"><h2>{{ pose.title }}</h2>{% if pose.is_sample %}<span class="tag">范例</span>{% endif %}</div>
+        {% if pose.description %}<p>{{ pose.description }}</p>{% endif %}
+        {% if pose.suggested_use %}<div class="pose-use"><b>用途</b><span>{{ pose.suggested_use }}</span></div>{% endif %}
+        <div class="pose-card-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-pose-load><svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>预览</button>
+          <form method="post" action="/poses/{{ pose.pose_id }}/clone"><button class="btn btn-ghost btn-sm" type="submit" aria-label="克隆姿态 {{ pose.title }}" title="克隆姿态"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></form>
+          {% if not pose.is_sample %}
+          <details class="pose-edit-menu"><summary class="btn btn-ghost btn-sm" title="编辑姿态" aria-label="编辑姿态"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg></summary>
+            <form method="post" action="/poses/{{ pose.pose_id }}/edit" enctype="multipart/form-data" class="pose-edit-form">
+              <label class="field">姿态名<input name="title" value="{{ pose.title }}" maxlength="120" required></label>
+              <label class="field">替换骨架 GLB<input type="file" name="model" accept="model/gltf-binary,.glb"></label>
+              <label class="field">替换缩略 PNG<input type="file" name="thumbnail" accept="image/png"></label>
+              <label class="field">替换参考图<input type="file" name="reference" accept="image/*"></label>
+              {% if pose.reference_path %}<label class="checkbox-row"><input type="checkbox" name="clear_reference" value="1"><span>移除参考图</span></label>{% endif %}
+              <label class="field">描述<textarea name="description" rows="3">{{ pose.description }}</textarea></label>
+              <label class="field">用途推荐<textarea name="suggested_use" rows="2">{{ pose.suggested_use }}</textarea></label>
+              <label class="privacy-switch"><input type="checkbox" name="is_private" value="1" {% if pose.is_private %}checked{% endif %}><span class="privacy-track" aria-hidden="true"></span><span>私密</span></label>
+              <button class="btn btn-primary btn-sm" type="submit">保存修改</button>
+            </form>
+          </details>
+          <form method="post" action="/poses/{{ pose.pose_id }}/delete" onsubmit="return confirm('删除姿态「{{ pose.title }}」？')"><button class="btn btn-ghost btn-sm" type="submit" aria-label="删除姿态 {{ pose.title }}" title="删除姿态"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg></button></form>
+          {% endif %}
+          {% if pose.clip_count %}<span class="pose-clip-count">{{ pose.clip_count }} 段动画</span>{% endif %}
+        </div>
+      </div>
+    </article>
+    {% else %}
+    <div class="empty-state">还没有姿态卡。</div>
+    {% endfor %}
+    {% if pages > 1 %}<nav class="pagination" aria-label="姿态分页">
+      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/poses?page={{ page - 1 }}&q={{ q | urlencode }}">上一页</a>{% endif %}
+      <span>{{ page }} / {{ pages }}</span>
+      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/poses?page={{ page + 1 }}&q={{ q | urlencode }}">下一页</a>{% endif %}
+    </nav>{% endif %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="/static/poses.js?v={{ static_v }}"></script>{% endblock %}
