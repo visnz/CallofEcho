@@ -7,6 +7,8 @@ from pathlib import Path
 from . import DATA_VERSION
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+CARD_VERSION_SCHEMA_PATH = SCHEMA_PATH.with_name("card_version_schema.sql")
+PROMPT_SCHEMA_PATH = SCHEMA_PATH.with_name("prompt_schema.sql")
 POSE_SCHEMA_PATH = SCHEMA_PATH.with_name("pose_schema.sql")
 APPEARANCE_SCHEMA_PATH = SCHEMA_PATH.with_name("appearance_schema.sql")
 
@@ -26,6 +28,8 @@ def init_db(db_path: Path) -> None:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        conn.executescript(CARD_VERSION_SCHEMA_PATH.read_text(encoding="utf-8"))
+        conn.executescript(PROMPT_SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.executescript(POSE_SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.executescript(APPEARANCE_SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.execute(
@@ -44,9 +48,13 @@ def data_version(conn: sqlite3.Connection) -> int:
     return int(row["value"])
 
 
-def migrate(conn: sqlite3.Connection) -> None:
+def migrate(conn: sqlite3.Connection, *, private: bool = False) -> None:
     """把旧版本库迁到当前 DATA_VERSION。每步幂等，失败保留原库。"""
     current = data_version(conn)
+    if private:
+        if current != 10000 + DATA_VERSION:
+            raise ValueError("私有双端数据库版本不匹配")
+        return
     if current > DATA_VERSION:
         raise SystemExit(f"数据库版本 {current} 高于应用支持的 {DATA_VERSION}，请升级应用")
     if current < 2:
@@ -184,6 +192,128 @@ COMMIT;
             )
             conn.execute("UPDATE meta SET value='7' WHERE key='data_version'")
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+    if current < 8:
+        # SQLite 不能直接放宽 CHECK，原图及其路径保持不变。
+        try:
+            conn.executescript("""
+BEGIN IMMEDIATE;
+ALTER TABLE module_assets RENAME TO module_assets_v7;
+CREATE TABLE module_assets (
+  asset_id   TEXT PRIMARY KEY,
+  module_id  TEXT NOT NULL REFERENCES modules(module_id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('visual', 'cover') OR kind GLOB 'custom:?*'),
+  mime       TEXT NOT NULL,
+  bytes      INTEGER NOT NULL,
+  sha256     TEXT NOT NULL,
+  rel_path   TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  UNIQUE (module_id, kind)
+);
+INSERT INTO module_assets SELECT * FROM module_assets_v7;
+DROP TABLE module_assets_v7;
+""" + PROMPT_SCHEMA_PATH.read_text(encoding="utf-8") + """
+UPDATE meta SET value='8' WHERE key='data_version';
+COMMIT;
+""")
+        except Exception:
+            conn.rollback()
+            raise
+
+    if current < 9:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(appearance_details)")}
+            if "metadata_json" not in columns:
+                conn.execute("ALTER TABLE appearance_details ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
+            conn.execute("UPDATE meta SET value='9' WHERE key='data_version'")
+
+    if current < 10:
+        try:
+            conn.executescript("""
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS card_versions (
+  card_id        TEXT PRIMARY KEY REFERENCES cards(card_id) ON DELETE CASCADE,
+  root_card_id   TEXT NOT NULL REFERENCES cards(card_id) ON DELETE CASCADE,
+  version_name   TEXT NOT NULL,
+  parent_card_id TEXT REFERENCES cards(card_id) ON DELETE SET NULL,
+  position       INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
+  created_at     TEXT NOT NULL,
+  UNIQUE (root_card_id, version_name)
+);
+CREATE INDEX IF NOT EXISTS idx_card_versions_root_position
+  ON card_versions(root_card_id, position, created_at);
+ALTER TABLE cards ADD COLUMN family_deleted INTEGER NOT NULL DEFAULT 0
+  CHECK (family_deleted IN (0, 1));
+INSERT OR IGNORE INTO card_versions
+  (card_id, root_card_id, version_name, position, created_at)
+  SELECT card_id, card_id, '总卡', 0, created_at FROM cards;
+UPDATE cards SET family_deleted=1 WHERE deleted_at IS NOT NULL;
+UPDATE meta SET value='10' WHERE key='data_version';
+COMMIT;
+""")
+        except Exception:
+            conn.rollback()
+            raise
+
+    if current < 11:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pose_columns = {row[1] for row in conn.execute("PRAGMA table_info(poses)")}
+            if "metadata_json" not in pose_columns:
+                conn.execute("ALTER TABLE poses ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
+            attachment_columns = {row[1] for row in conn.execute("PRAGMA table_info(prompt_images)")}
+            if "filename" not in attachment_columns:
+                conn.execute("ALTER TABLE prompt_images ADD COLUMN filename TEXT NOT NULL DEFAULT ''")
+            conn.execute("UPDATE meta SET value='11' WHERE key='data_version'")
+
+    if current < 12:
+        try:
+            conn.executescript("""
+BEGIN IMMEDIATE;
+DROP TRIGGER IF EXISTS sync_card_version_active;
+ALTER TABLE card_versions RENAME TO card_versions_v11;
+DROP INDEX idx_card_versions_root_position;
+""" + CARD_VERSION_SCHEMA_PATH.read_text(encoding="utf-8") + """
+INSERT INTO card_versions
+  (card_id, root_card_id, version_name, parent_card_id, position, created_at, is_active)
+  SELECT v.card_id, v.root_card_id, v.version_name, v.parent_card_id, v.position,
+         v.created_at, c.deleted_at IS NULL
+  FROM card_versions_v11 v JOIN cards c ON c.card_id = v.card_id;
+DROP TABLE card_versions_v11;
+UPDATE meta SET value='12' WHERE key='data_version';
+COMMIT;
+""")
+        except Exception:
+            conn.rollback()
+            raise
+
+    if current < 13:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(appearance_details)")}
+            if "rating" not in columns:
+                conn.execute(
+                    "ALTER TABLE appearance_details ADD COLUMN rating INTEGER NOT NULL DEFAULT 0"
+                    " CHECK (rating BETWEEN 0 AND 5)"
+                )
+            conn.execute("UPDATE meta SET value='13' WHERE key='data_version'")
+
+    if current < 14:
+        try:
+            conn.executescript("BEGIN IMMEDIATE;\n" + PROMPT_SCHEMA_PATH.read_text(encoding="utf-8") + """
+INSERT OR IGNORE INTO prompt_revisions
+  SELECT prompt_id, updated_at, title, body, summary, group_name FROM prompts;
+INSERT OR IGNORE INTO prompt_revision_files
+  SELECT r.prompt_id, r.revision, f.image_id, f.rel_path, f.mime, f.filename
+  FROM prompts p JOIN prompt_revisions r ON r.prompt_id=p.prompt_id AND r.revision=p.updated_at
+  JOIN prompt_images f ON f.prompt_id=p.prompt_id;
+UPDATE meta SET value='14' WHERE key='data_version';
+COMMIT;
+""")
         except Exception:
             conn.rollback()
             raise

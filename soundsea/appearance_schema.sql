@@ -2,7 +2,9 @@ CREATE TABLE IF NOT EXISTS appearance_details (
   asset_id    TEXT PRIMARY KEY REFERENCES library_assets(asset_id) ON DELETE CASCADE,
   category    TEXT NOT NULL DEFAULT '',
   media_type  TEXT NOT NULL DEFAULT '',
-  is_private  INTEGER NOT NULL DEFAULT 0 CHECK (is_private IN (0, 1))
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  is_private  INTEGER NOT NULL DEFAULT 0 CHECK (is_private IN (0, 1)),
+  rating      INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5)
 );
 CREATE INDEX IF NOT EXISTS idx_appearance_details_category ON appearance_details(category);
 

@@ -7,6 +7,10 @@
   <title>{% block title %}声海回廊{% endblock %}</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css?v={{ static_v }}">
+  {% if replica %}
+  <meta name="soundsea-epoch" content="{{ replica.epoch }}">
+  <script src="/sync/browser.js" defer></script>
+  {% endif %}
 </head>
 <body>
 
@@ -78,7 +82,13 @@
     <a class="navlink {% if active == 'modules' %}is-active{% endif %}" href="/modules">模组卡</a>
     <a class="navlink {% if active == 'appearance' %}is-active{% endif %}" href="/appearance">外观</a>
     <a class="navlink {% if active == 'poses' %}is-active{% endif %}" href="/poses">姿态</a>
+    <a class="navlink {% if active == 'prompts' %}is-active{% endif %}" href="/prompts">提示词</a>
     <a class="navlink {% if active == 'memories' %}is-active{% endif %}" href="/memories">记忆</a>
+    {% if replica %}
+    <a class="navlink" href="/sync" title="本端修订 {{ replica.revision }}，最近同步 {{ replica.synced_utc or '尚无' }}">
+      {{ '隔离恢复' if replica.isolated else ('本端可编辑' if replica.node == replica.owner else '本端只读') }}
+    </a>
+    {% endif %}
     <a class="navlink {% if active == 'settings' %}is-active{% endif %}" href="/settings">
       <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>全局设置
     </a>
@@ -104,11 +114,17 @@
 <dialog class="lightbox" id="lightbox" aria-label="图片预览">
   <div class="lightbox-bar">
     <span data-lightbox-caption></span>
-    <button class="lightbox-close" type="button" data-close aria-label="关闭">
+    <button class="lightbox-details-toggle" type="button" data-lightbox-details-toggle aria-controls="lightbox-details" aria-expanded="false" hidden>详情</button>
+    <button class="lightbox-close" type="button" data-close aria-label="关闭" autofocus>
       <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
     </button>
   </div>
-  <img data-lightbox-img alt="">
+  <div class="lightbox-content">
+    <div class="lightbox-stage" data-lightbox-stage title="滚轮缩放，放大后可拖动">
+      <img data-lightbox-img alt="" draggable="false">
+    </div>
+    <aside class="lightbox-details" id="lightbox-details" aria-label="素材详情" hidden></aside>
+  </div>
 </dialog>
 
 <script src="/static/app.js?v={{ static_v }}" defer></script>

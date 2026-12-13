@@ -1,9 +1,15 @@
 {% extends "base.html" %}
+{% from "_metadata_box.html" import metadata_box %}
 {% block title %}姿态库 · 声海回廊{% endblock %}
 {% block content %}
 <div class="page-head">
   <div><span class="eyebrow">Pose Library</span><h1>姿态库</h1></div>
-  <span class="count">{{ total }} 项</span>
+  <div class="btn-row pose-downloads">
+    {% if body_ready %}<a class="btn btn-secondary btn-sm" href="/poses/body/model?download=1">下载共用素体 GLB</a>{% endif %}
+    <button class="btn btn-ghost btn-sm" type="button" data-copy-export="/poses/sample.json">复制范例 JSON</button>
+    <a class="btn btn-secondary btn-sm" href="/poses/sample.json">下载范例 JSON</a>
+    <span class="count">{{ total }} 项</span>
+  </div>
 </div>
 
 <details class="disclosure pose-settings">
@@ -17,13 +23,18 @@
     </form>
     <form method="post" action="/poses/upload" enctype="multipart/form-data" class="pose-form">
       <h2>添加姿态卡</h2>
-      <label class="field">姿态名<input name="title" maxlength="120" required></label>
+      {{ metadata_box('', 'poses', '姿态') }}
+      <p class="look-error" role="alert" hidden></p>
+      <details class="pose-manual look-manual">
+        <summary>手动填写</summary>
+        <label class="field">姿态名<input name="title" maxlength="120"></label>
+        <label class="field">姿态描述<textarea name="description" rows="3"></textarea></label>
+        <label class="field">用途推荐<textarea name="suggested_use" rows="2"></textarea></label>
+      </details>
       <label class="field">Mixamo 骨架或动画 GLB<input type="file" name="model" accept="model/gltf-binary,.glb" required></label>
       <label class="field">卡片预览 PNG<input type="file" name="thumbnail" accept="image/png"></label>
       <label class="field">参考图<input type="file" name="reference" accept="image/*"></label>
-      <label class="field">姿态描述<textarea name="description" rows="3"></textarea></label>
-      <label class="field">用途推荐<textarea name="suggested_use" rows="2"></textarea></label>
-      <label class="privacy-switch pose-private"><input type="checkbox" name="is_private" value="1"><span class="privacy-track" aria-hidden="true"></span><span>隐藏这张姿态卡</span></label>
+      <label class="privacy-switch pose-private"><input type="checkbox" name="is_private" value="1"><span class="privacy-track" aria-hidden="true"></span><span>私密</span></label>
       <button class="btn btn-primary btn-sm" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>加入姿态库</button>
     </form>
   </div>
@@ -32,7 +43,7 @@
 <form class="searchbar pose-search" method="get" action="/poses">
   <label class="sr-only" for="pose-search">搜索姿态</label>
   <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-  <input id="pose-search" name="q" value="{{ q }}" placeholder="搜索名称、描述或用途">
+  <input id="pose-search" name="q" value="{{ q }}" placeholder="搜索姿态与元数据">
   <label class="pose-private-filter"><input type="checkbox" name="include_private" value="true" {% if include_private %}checked{% endif %}>显示私密</label>
   <button class="btn btn-secondary btn-sm" type="submit">搜索</button>
 </form>
@@ -68,21 +79,35 @@
         {% if pose.suggested_use %}<div class="pose-use"><b>用途</b><span>{{ pose.suggested_use }}</span></div>{% endif %}
         <div class="pose-card-actions">
           <button type="button" class="btn btn-secondary btn-sm" data-pose-load><svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>预览</button>
+          <a class="btn btn-ghost btn-sm" href="/poses/{{ pose.pose_id }}/model?download=1">下载 GLB</a>
+          <a class="btn btn-ghost btn-sm" href="/poses/{{ pose.pose_id }}/export.json">导出 JSON</a>
           <form method="post" action="/poses/{{ pose.pose_id }}/clone"><button class="btn btn-ghost btn-sm" type="submit" aria-label="克隆姿态 {{ pose.title }}" title="克隆姿态"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></form>
           {% if not pose.is_sample %}
-          <details class="pose-edit-menu"><summary class="btn btn-ghost btn-sm" title="编辑姿态" aria-label="编辑姿态"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg></summary>
+          <button class="btn btn-ghost btn-sm" type="button" data-edit-look title="编辑姿态" aria-label="编辑姿态 {{ pose.title }}"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+          <dialog class="look-editor" aria-label="编辑姿态">
+            <div class="slot-bar">
+              <h2 class="panel-title">编辑姿态</h2>
+              <button class="btn btn-ghost" type="button" data-close-look aria-label="关闭">×</button>
+            </div>
             <form method="post" action="/poses/{{ pose.pose_id }}/edit" enctype="multipart/form-data" class="pose-edit-form">
-              <label class="field">姿态名<input name="title" value="{{ pose.title }}" maxlength="120" required></label>
+              <details class="look-refill">
+                <summary>回填 JSON</summary>
+                {{ metadata_box(pose.pose_id, 'poses', '姿态') }}
+              </details>
+              <div class="look-manual">
+                <label class="field">姿态名<input name="title" value="{{ pose.title }}" maxlength="120" required></label>
+                <label class="field">描述<textarea name="description" rows="3">{{ pose.description }}</textarea></label>
+                <label class="field">用途推荐<textarea name="suggested_use" rows="2">{{ pose.suggested_use }}</textarea></label>
+              </div>
+              <p class="look-error" role="alert" hidden></p>
               <label class="field">替换骨架 GLB<input type="file" name="model" accept="model/gltf-binary,.glb"></label>
               <label class="field">替换缩略 PNG<input type="file" name="thumbnail" accept="image/png"></label>
               <label class="field">替换参考图<input type="file" name="reference" accept="image/*"></label>
               {% if pose.reference_path %}<label class="checkbox-row"><input type="checkbox" name="clear_reference" value="1"><span>移除参考图</span></label>{% endif %}
-              <label class="field">描述<textarea name="description" rows="3">{{ pose.description }}</textarea></label>
-              <label class="field">用途推荐<textarea name="suggested_use" rows="2">{{ pose.suggested_use }}</textarea></label>
               <label class="privacy-switch"><input type="checkbox" name="is_private" value="1" {% if pose.is_private %}checked{% endif %}><span class="privacy-track" aria-hidden="true"></span><span>私密</span></label>
               <button class="btn btn-primary btn-sm" type="submit">保存修改</button>
             </form>
-          </details>
+          </dialog>
           <form method="post" action="/poses/{{ pose.pose_id }}/delete" onsubmit="return confirm('删除姿态「{{ pose.title }}」？')"><button class="btn btn-ghost btn-sm" type="submit" aria-label="删除姿态 {{ pose.title }}" title="删除姿态"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg></button></form>
           {% endif %}
           {% if pose.clip_count %}<span class="pose-clip-count">{{ pose.clip_count }} 段动画</span>{% endif %}

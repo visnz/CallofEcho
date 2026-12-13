@@ -64,7 +64,7 @@
         <label class="field span-2">备选开场（用单独一行 <code>---</code> 分隔多个）
           <textarea name="alternate_greetings" rows="5">{{ (payload.alternate_greetings or []) | join('\n---\n') }}</textarea>
         </label>
-        <label class="field span-2">自定义字段（JSON 数组，最多 12 项）
+        <label class="field span-2">自定义字段（JSON 数组，每项 label + value）
           <textarea name="custom_fields_json" rows="5" class="mono" spellcheck="false"
                     placeholder='[{"label": "口头禅", "value": "……嗯。"}]'>{{ payload.custom_fields | tojson(indent=2) if payload.custom_fields else '' }}</textarea>
         </label>

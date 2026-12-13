@@ -69,7 +69,7 @@ def check_storage(settings: Settings, init: bool = False) -> None:
         settings.assets_dir.mkdir(parents=True, exist_ok=True)
         settings.cache_dir.mkdir(parents=True, exist_ok=True)
         return
-    if not settings.db_path.exists():
+    if not settings.db_path.is_file():
         raise SystemExit(
             f"数据库不存在: {settings.db_path}\n"
             "如为首次部署请先执行: python -m soundsea db init --data <目录>\n"
@@ -78,3 +78,8 @@ def check_storage(settings: Settings, init: bool = False) -> None:
     # assets/cache 是空的存储目录，缺失时补齐即可，不涉及数据丢失风险
     settings.assets_dir.mkdir(parents=True, exist_ok=True)
     settings.cache_dir.mkdir(parents=True, exist_ok=True)
+    if not os.access(settings.db_path, os.R_OK | os.W_OK) or any(
+        not os.access(path, os.R_OK | os.W_OK | os.X_OK)
+        for path in (settings.data_dir, settings.assets_dir, settings.cache_dir)
+    ):
+        raise SystemExit("运行账号缺少数据、附件或缓存目录访问权限")

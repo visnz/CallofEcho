@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}提示词 · 声海回廊{% endblock %}
+{% block content %}
+<div class="prompt-layout">
+  <aside class="panel prompt-list">
+    <div class="slot-bar">
+      <h1 class="panel-title">{{ '回收站' if trash else '提示词' }} <span class="count">{{ rows|length }}</span></h1>
+      <a href="/prompts?id=new" class="btn btn-primary btn-sm">＋ 新建</a>
+    </div>
+    <form class="prompt-search" action="/prompts">
+      {% if trash %}<input type="hidden" name="trash" value="1">{% endif %}
+      <input name="q" type="search" value="{{ q }}" aria-label="检索提示词" placeholder="搜索名称、正文或摘要">
+      {% if groups and not trash %}
+      <select name="group" aria-label="筛选分组" onchange="this.form.requestSubmit()">
+        <option value="">全部分组</option>
+        {% for g in groups %}<option {% if group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      <button class="btn btn-secondary btn-sm">搜索</button>
+    </form>
+    <nav aria-label="提示词列表">
+      {% for row in rows %}
+      <a class="prompt-link {% if entry and row.prompt_id == entry.prompt_id %}current{% endif %}" href="/prompts?id={{ row.prompt_id }}&amp;q={{ q|urlencode }}&amp;group={{ group|urlencode }}&amp;trash={{ trash|int }}">
+        {% if row.pinned %}<svg class="icon"><use href="#i-pin"></use></svg>{% endif %}{{ row.title }}
+      </a>
+      {% else %}<p class="muted">{{ '没有匹配的词条' if q or group else '暂无词条' }}</p>{% endfor %}
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="{{ '/prompts' if trash else '/prompts?trash=1' }}">{{ '返回提示词' if trash else '回收站' }}</a>
+  </aside>
+  {% if trash and not entry %}
+  <div class="panel">回收站里没有匹配的提示词。</div>
+  {% else %}
+  <form class="prompt-editor" method="post" action="/prompts/{{ entry.prompt_id if entry else 'new' }}/save" enctype="multipart/form-data" data-dirty>
+    <input type="hidden" name="version" value="{{ entry.updated_at if entry else '' }}">
+    <section class="panel prompt-main">
+      <div class="slot-bar">
+        <span class="eyebrow">{{ '提示词' if entry else '新建提示词' }}</span>
+        <div class="btn-row">
+          <small data-dirty-flag hidden>未保存</small>
+          <button class="btn btn-secondary btn-sm" type="button" data-copy-prompt>复制正文</button>
+          {% if not trash %}<button class="btn btn-primary btn-sm" type="submit">保存</button>{% endif %}
+        </div>
+      </div>
+      <input name="title" aria-label="名称" class="prompt-title" placeholder="给提示词起个名字" required maxlength="160" value="{{ entry.title if entry else '' }}" {% if trash %}readonly{% endif %}>
+      {% if not trash %}
+      <div class="slot-bar">
+        <input aria-label="分组" list="prompt-groups" name="group_name" placeholder="选择或新建分组" maxlength="80" value="{{ entry.group_name if entry else '' }}">
+        <datalist id="prompt-groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
+        <label><input type="checkbox" name="pinned" {% if entry and entry.pinned %}checked{% endif %}> 置顶</label>
+      </div>
+      {% endif %}
+      <textarea aria-label="提示词正文" name="body" required placeholder="在这里写下或粘贴提示词…" {% if trash %}readonly{% endif %}>{{ entry.body if entry else '' }}</textarea>
+      {% if entry %}
+      <div class="slot-bar">
+        <button class="btn btn-ghost btn-sm" form="prompt-trash" type="submit">{{ '恢复词条' if trash else '移入回收站' }}</button>
+        {% if revisions %}<a class="btn btn-ghost btn-sm" href="/prompts/{{ entry.prompt_id }}/history">修订记录 JSON</a>{% endif %}
+      </div>
+      {% endif %}
+    </section>
+    <aside class="prompt-side">
+      <section class="panel">
+        <h2 class="panel-title">附件</h2>
+        <div class="prompt-pics">
+          {% for attachment in attachments %}
+          <div>
+            {% if attachment.mime.startswith('image/') %}
+            <button type="button" data-zoom="/prompt-images/{{ attachment.image_id }}" data-caption="{{ attachment.filename or entry.title }}">
+              <img src="/prompt-images/{{ attachment.image_id }}" alt="{{ attachment.filename or ('附件 ' ~ loop.index) }}" loading="lazy">
+            </button>
+            {% else %}
+            <a class="prompt-file" href="/prompt-files/{{ attachment.image_id }}" download title="下载 {{ attachment.filename }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+              <span>{{ attachment.filename }}</span>
+            </a>
+            {% endif %}
+            {% if not trash %}<label><input type="checkbox" name="remove" value="{{ attachment.image_id }}"> 保存时移除</label>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if not trash %}
+        <div class="prompt-pics" data-new-attachments></div>
+        <label class="appearance-dropzone"><span><b data-file-name>＋ 选择、拖入或粘贴附件</b><small>图片 8 MiB · 其他文件 64 MiB</small></span>
+          <input class="appearance-file-input" type="file" name="attachments" multiple>
+        </label>
+        {% endif %}
+      </section>
+      <section class="panel">
+        <label for="prompt-summary" class="panel-title">摘要</label>
+        <textarea id="prompt-summary" name="summary" rows="7" placeholder="简述用途、适用场景或要替换的内容" {% if trash %}readonly{% endif %}>{{ entry.summary if entry else '' }}</textarea>
+      </section>
+    </aside>
+  </form>
+  {% if entry %}<form id="prompt-trash" action="/prompts/{{ entry.prompt_id }}/trash?restore={{ trash|int }}" method="post"></form>{% endif %}
+  {% endif %}
+</div>
+{% endblock %}

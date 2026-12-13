@@ -17,7 +17,6 @@ import sqlite3
 from . import cards
 
 SAMPLE_EXCLUDE = (cards.SAMPLE_CARD_ID,)
-MAX_CUSTOM = 12
 
 
 class MergeError(ValueError):
@@ -162,8 +161,6 @@ def _apply_to_payload(payload: dict, refs: list[str], target: str, merged: str,
         out[key] = merged
     else:
         customs.append({"label": key, "value": merged})
-    if len(customs) > MAX_CUSTOM:
-        raise MergeError(f"自定义字段超过 {MAX_CUSTOM} 项上限")
     out["custom_fields"] = customs
     return out
 

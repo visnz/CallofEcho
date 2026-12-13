@@ -41,8 +41,18 @@
         </div>
         {% endif %}
       </div>
-      <h1 class="hero-title">{{ module.name }}{% if manifest.title_en %}<span class="hero-nick">{{ manifest.title_en }}</span>{% endif %}</h1>
-      {% if manifest.description %}<p class="hero-lead">{{ manifest.description }}</p>{% endif %}
+      <div class="module-heading">
+        {% if module.assets.get('visual') and not edit %}
+        {% set visual_url = '/modules/' ~ module.module_id ~ '/assets/visual?v=' ~ module.assets.visual.asset_id %}
+        <button class="module-icon" type="button" data-zoom="{{ visual_url }}" data-caption="{{ module.name }} · 视觉图" aria-label="放大视觉图">
+          <img src="{{ visual_url }}" alt="">
+        </button>
+        {% endif %}
+        <div>
+          <h1 class="hero-title">{{ module.name }}{% if manifest.title_en %}<span class="hero-nick">{{ manifest.title_en }}</span>{% endif %}</h1>
+          {% if manifest.description %}<p class="hero-lead">{{ manifest.description }}</p>{% endif %}
+        </div>
+      </div>
       <div class="meta-strip">
         <span class="meta-item">
           <span class="meta-k">版本</span>
@@ -211,23 +221,48 @@
       </div>
     </form>
 
-    <section class="panel module-image-manager">
-      <div class="panel-head"><div><h2 class="panel-title">模组图片</h2><p class="panel-sub">视觉图用于资料展示，封面图对应人设卡立绘。</p></div></div>
+    <section class="panel module-image-manager" data-module-images="/modules/{{ module.module_id }}/assets/">
+      <div class="panel-head">
+        <h2 class="panel-title">模组图片</h2>
+        <button type="button" class="btn btn-secondary btn-sm" data-upload data-slot="custom" data-slot-label="自定义图片" data-need-title="1">＋ 添加图片词条</button>
+      </div>
       <div class="module-image-slots">
-        {% for kind, label in [('visual', '视觉图'), ('cover', '模组封面图')] %}
-        <form method="post" action="/modules/{{ module.module_id }}/assets/{{ kind }}/upload" enctype="multipart/form-data" class="module-image-slot">
-          <h3>{{ label }}</h3>
-          {% if module.assets.get(kind) %}<img src="/modules/{{ module.module_id }}/assets/{{ kind }}" alt="{{ label }}">{% else %}<div class="module-image-empty">尚未添加</div>{% endif %}
-          <input type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required>
-          <button class="btn btn-secondary btn-sm" type="submit">上传或替换</button>
-          {% if module.assets.get(kind) %}<button class="btn btn-ghost btn-sm" type="submit" formnovalidate formaction="/modules/{{ module.module_id }}/assets/{{ module.assets[kind].asset_id }}/delete">移除图片</button>{% endif %}
-        </form>
+        {% set slots = [('visual', '视觉图'), ('cover', '模组封面图')] %}
+        {% for key in module.assets if key.startswith('custom:') %}
+          {% set _ = slots.append((key, key[7:])) %}
+        {% endfor %}
+        {% for kind, label in slots %}
+        <div class="module-image-slot{% if kind in ['visual', 'cover'] %} module-image-slot--{{ kind }}{% endif %}">
+          <div class="slot-bar">
+            <h3>{{ label }}{% if kind == 'visual' %} <small>1:1</small>{% elif kind == 'cover' %} <small>2:1</small>{% endif %}</h3>
+            {% if module.assets.get(kind) %}
+            <form method="post" action="/modules/{{ module.module_id }}/assets/{{ module.assets[kind].asset_id }}/delete">
+              <button class="btn btn-ghost btn-sm" type="submit">移除</button>
+            </form>
+            {% endif %}
+          </div>
+          <button type="button" class="module-drop" data-upload data-slot="{{ kind }}" data-slot-label="{{ label }}" aria-label="上传或替换{{ label }}">
+            {% if module.assets.get(kind) %}
+            <img src="/modules/{{ module.module_id }}/assets/{{ kind|urlencode }}?v={{ module.assets[kind].asset_id }}" alt="{{ label }}">
+            {% else %}
+            <span class="module-image-empty"><span>＋ 添加{{ label }}<small>点击选择 · 拖入图片 · Ctrl+V</small></span></span>
+            {% endif %}
+          </button>
+        </div>
         {% endfor %}
       </div>
     </section>
+    {% include "_upload_dialog.html" %}
+
 
     {% else %}
     {# ── 阅读模式 ── #}
+    {% if module.assets.get('cover') %}
+    {% set cover_url = '/modules/' ~ module.module_id ~ '/assets/cover?v=' ~ module.assets.cover.asset_id %}
+    <button class="module-cover" type="button" data-zoom="{{ cover_url }}" data-caption="{{ module.name }} · 开场封面" aria-label="放大开场封面">
+      <img src="{{ cover_url }}" alt="{{ module.name }}开场封面">
+    </button>
+    {% endif %}
     <div class="module-detail-grid">
       <div class="module-main-column">
       <div class="panel module-world-panel">
@@ -331,9 +366,12 @@
 
     {% set locations = m.locations or [] %}
     {% set items = m.get('items') or [] %}
-    {% if module.assets.get('visual') %}
-    <figure class="module-visual"><img src="/modules/{{ module.module_id }}/assets/visual" alt="{{ module.name }}视觉图"></figure>
-    {% endif %}
+    {% for kind, asset in module.assets.items() if kind.startswith('custom:') %}
+    <figure class="module-visual">
+      <img loading="lazy" src="/modules/{{ module.module_id }}/assets/{{ kind|urlencode }}?v={{ asset.asset_id }}" alt="{{ kind[7:] }}" data-zoom="/modules/{{ module.module_id }}/assets/{{ kind|urlencode }}" data-caption="{{ kind[7:] }}">
+      <figcaption>{{ kind[7:] }}</figcaption>
+    </figure>
+    {% endfor %}
     {% if locations %}
     <div class="panel module-locations-panel">
       <div class="panel-head">
@@ -379,9 +417,6 @@
       </div>
 
       <aside class="module-side-column">
-        {% if module.assets.get('cover') %}
-        <figure class="module-cover"><img src="/modules/{{ module.module_id }}/assets/cover" alt="{{ module.name }}封面图"></figure>
-        {% endif %}
         <div class="panel">
           <div class="panel-head">
             <div>

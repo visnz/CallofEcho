@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS poses (
   title          TEXT NOT NULL,
   description    TEXT NOT NULL DEFAULT '',
   suggested_use  TEXT NOT NULL DEFAULT '',
+  metadata_json  TEXT NOT NULL DEFAULT '{}',
   is_private     INTEGER NOT NULL DEFAULT 0 CHECK (is_private IN (0, 1)),
   is_sample      INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
   model_path     TEXT NOT NULL,

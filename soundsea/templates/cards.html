@@ -11,12 +11,35 @@
         <span class="eyebrow">{{ '回收站' if trash else 'Collection' }}</span>
         <h2 style="margin-top:7px">{{ '回收站中的卡片' if trash else '全部人设卡' }}</h2>
       </div>
-      <p>{{ sidebar_cards|length }} 张{% if group == ungrouped %} · 未分组{% elif group %} · 分组「{{ group }}」{% endif %}{% if q %} · 检索「{{ q }}」{% endif %}</p>
+      <div class="card-list-actions">
+        <p>{{ sidebar_cards|length }} 张{% if group == ungrouped %} · 未分组{% elif group %} · 分组「{{ group }}」{% endif %}{% if q %} · 检索「{{ q }}」{% endif %}</p>
+        {% if not trash and (sidebar_cards | rejectattr('card_id', 'equalto', sample_card_id) | list) %}
+        <button class="btn btn-secondary btn-sm" type="button" data-card-bulk-toggle aria-expanded="false" aria-controls="card-bulk-form">多选</button>
+        {% endif %}
+      </div>
     </div>
+
+    {% if not trash %}
+    <form class="card-bulk-bar" id="card-bulk-form" method="post" action="/cards/bulk" hidden>
+      <div class="card-bulk-selection">
+        <b data-bulk-count aria-live="polite">已选 0 张</b>
+        <button class="btn btn-ghost btn-sm" type="button" data-bulk-all>全选本页</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-bulk-clear>清空选择</button>
+      </div>
+      <div class="card-bulk-actions">
+        <input name="group_name" maxlength="80" list="bulk-group-names" placeholder="选择或输入分组名" aria-label="目标分组">
+        <datalist id="bulk-group-names">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
+        <button class="btn btn-secondary btn-sm" type="submit" name="action" value="group" disabled>移入分组</button>
+        <button class="btn btn-ghost btn-sm" type="submit" name="action" value="ungroup" disabled>移出分组</button>
+        <button class="btn btn-ghost btn-sm card-bulk-trash" type="submit" name="action" value="trash" disabled>移入回收站</button>
+      </div>
+    </form>
+    {% endif %}
 
     <div class="wall">
       {% for c in sidebar_cards %}
-      <a class="card-tile{% if c.is_private %} is-private{% endif %}" href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}">
+      <a class="card-tile{% if c.is_private %} is-private{% endif %}" href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}"
+         {% include "_card_sort_attrs.html" %}>
         {% if c.is_private %}<span class="tile-private"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
         {% if c.pinned %}
         <span class="tile-pin" title="已置顶"><svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg></span>
@@ -29,6 +52,11 @@
         <div class="tile-info">
           <h3>{{ c.name }}</h3>
           {% if c.nickname %}<span class="tile-nick">{{ c.nickname }}</span>{% endif %}
+          {% if c.version_name and c.version_name != '总卡' %}
+          <span class="tile-version">{{ c.version_name }}</span>
+          {% elif c.version_count and c.version_count > 1 %}
+          <span class="tile-version">含 {{ c.version_count - 1 }} 个派生版本</span>
+          {% endif %}
           <div class="tile-foot">
             <span class="group">
               <svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg>

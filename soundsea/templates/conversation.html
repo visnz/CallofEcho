@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ conversation.title }} · 声海回廊{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ conversation.title }}</h1>
+    {% if conversation.card_id %}<a href="/cards/{{ conversation.card_id }}">{{ conversation.character_name }}</a>{% endif %}
+  </div>
+  <a href="/memories">返回记忆与会话</a>
+</div>
+<section class="panel stack">
+  {% if conversation.module_payload %}
+  <details class="disclosure"><summary>存档引用的模组修订 {{ conversation.module_revision }}</summary>
+  <pre style="white-space:pre-wrap">{{ conversation.module_payload }}</pre></details>
+  {% endif %}
+  {% for message in messages %}
+  <article class="stack"><span class="tag">{{ '站主' if message.role == 'user' else '已保存的回复' }}</span>
+    <p style="white-space:pre-wrap">{{ message.body }}</p></article>
+  {% else %}<p>暂无对话</p>{% endfor %}
+  <form class="stack" method="post">
+    <label class="field">发言者<select name="role"><option value="user">站主</option><option value="assistant">已有模型回复</option></select></label>
+    <label class="field">保存对话<textarea name="body" required maxlength="50000"></textarea></label>
+    <button class="btn btn-primary">保存发言</button>
+  </form>
+</section>
+{% endblock %}

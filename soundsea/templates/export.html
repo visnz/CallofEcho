@@ -13,6 +13,13 @@
   </a>
 </div>
 
+<div class="btn-row copy-exports">
+  <button class="btn btn-secondary" data-copy-export="/cards/{{ card.card_id }}/export.json">复制 V3 JSON</button>
+  <button class="btn btn-secondary" data-copy-export="/cards/{{ card.card_id }}/export.md">复制 Markdown</button>
+  {% for f in other_formats if f.implemented %}
+  <button class="btn btn-secondary" data-copy-export="/cards/{{ card.card_id }}/export/{{ f.format }}.json">复制 {{ f.label }}</button>
+  {% endfor %}
+</div>
 <div class="settings-grid">
   <a class="set-card" href="/cards/{{ card.card_id }}/export.json">
     <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg></span>

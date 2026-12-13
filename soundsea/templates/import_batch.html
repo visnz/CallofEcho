@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}批量导入 · 声海回廊{% endblock %}
+{% block content %}
+<section class="panel batch-preview">
+  <div class="panel-head">
+    <h1 class="panel-title">批量导入 · {{ count }} / {{ rows|length }} 张可用</h1>
+    <form action="/import/card/confirm" method="post" class="btn-row">
+      <input type="hidden" name="token" value="{{ token }}">
+      <a class="btn btn-secondary" href="/cards">取消</a>
+      {% if count %}<button class="btn btn-primary">确认导入 {{ count }} 张</button>{% endif %}
+    </form>
+  </div>
+  <p class="panel-sub">新增文件将创建卡片。重复文件、同 ID 冲突和解析失败会跳过。</p>
+  {% for row in rows %}
+  <div class="batch-row"><span>{{ row.filename }}</span>
+    {% if row.error %}<strong class="batch-error">{{ row.error }}</strong>
+    {% else %}<strong>{{ row.name or '未命名' }}</strong><span class="tag">{{ row.kind }}</span><span>{{ row.outcome }}</span>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 from . import backup
@@ -72,27 +73,30 @@ def main() -> None:
         return
 
     if args.cmd == "backup":
-        if args.action == "export":
-            if not args.out:
-                parser.error("--out 必填")
-            manifest = backup.export_snapshot(Path(args.data), Path(args.assets), Path(args.out))
-            print(json.dumps({"ok": True, "files": len(manifest["files"]),
-                              "exported_utc": manifest["exported_utc"]}, ensure_ascii=False))
-        elif args.action == "verify":
-            if not args.archive:
-                parser.error("--archive 必填")
-            errors = backup.verify_snapshot(Path(args.archive))
-            if errors:
-                print("校验失败:")
-                for e in errors:
-                    print(f"- {e}")
-                raise SystemExit(1)
-            print("校验通过")
-        elif args.action == "restore":
-            if not args.archive or not args.to:
-                parser.error("--archive 与 --to 必填")
-            result = backup.restore_snapshot(Path(args.archive), Path(args.to))
-            print(json.dumps(result, ensure_ascii=False))
+        try:
+            if args.action == "export":
+                if not args.out:
+                    parser.error("--out 必填")
+                manifest = backup.export_snapshot(Path(args.data), Path(args.assets), Path(args.out))
+            elif args.action == "verify":
+                if not args.archive:
+                    parser.error("--archive 必填")
+                archive = Path(args.archive)
+                errors = backup.verify_snapshot(archive)
+                if errors:
+                    raise SystemExit("；".join(errors))
+                manifest = backup.read_manifest(archive)
+            else:
+                if not args.archive or not args.to:
+                    parser.error("--archive 与 --to 必填")
+                result = backup.restore_snapshot(Path(args.archive), Path(args.to))
+                print(json.dumps({"ok": True, **result}, ensure_ascii=False))
+                return
+            summary = {key: manifest[key] for key in ("data_version", "app_commit", "exported_utc")}
+            print(json.dumps({"ok": True, "files": len(manifest["files"]), **summary,
+                              "sync": manifest.get("sync")}, ensure_ascii=False))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise SystemExit(str(exc) if isinstance(exc, ValueError) else "备份操作失败，请检查权限、空间和数据库状态")
 
 
 if __name__ == "__main__":

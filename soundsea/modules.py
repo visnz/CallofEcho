@@ -126,7 +126,7 @@ def find_card_by_marker(conn: sqlite3.Connection, garden_card_id: str) -> str | 
     return None
 
 
-def import_module(conn: sqlite3.Connection, raw: dict) -> dict:
+def import_module(conn: sqlite3.Connection, raw: dict, *, commit: bool = True) -> dict:
     """导入模组：内嵌角色卡先入人设库（按 garden_card_id 标记去重），
     模组存的是对库内卡的引用（cast[].card_id 改写成站内 card_id），
     不再把角色卡原样复制存进模组，编辑库内卡会在下次导出时体现。"""
@@ -190,7 +190,8 @@ def import_module(conn: sqlite3.Connection, raw: dict) -> dict:
             " VALUES (?,?,?,?)",
             (mod_id, 1, json.dumps(raw, ensure_ascii=False), now),
         )
-    conn.commit()
+    if commit:
+        conn.commit()
     return {
         "module_id": mod_id,
         "name": manifest["name"],
@@ -297,7 +298,7 @@ def clone_module(conn: sqlite3.Connection, assets_dir: Path, mod_id: str) -> str
 
 def list_module_assets(conn: sqlite3.Connection, mod_id: str) -> dict[str, dict]:
     rows = conn.execute(
-        "SELECT * FROM module_assets WHERE module_id=?", (mod_id,)
+        "SELECT * FROM module_assets WHERE module_id=? ORDER BY rowid", (mod_id,)
     ).fetchall()
     return {row["kind"]: dict(row) for row in rows}
 
@@ -308,11 +309,18 @@ def get_module_asset(conn: sqlite3.Connection, asset_id: str) -> dict | None:
 
 
 def save_module_asset(conn: sqlite3.Connection, assets_dir: Path, mod_id: str,
-                      kind: str, data: bytes) -> str:
-    """保存或替换模组的视觉图/封面图，校验图片内容并在提交后清理旧文件。"""
+                      kind: str, data: bytes, *, create_only: bool = False) -> str:
+    """保存或替换模组的固定图片或自定义图片，校验图片内容并在提交后清理旧文件。"""
     from .library import image_type
 
-    if kind not in ("visual", "cover"):
+    if mod_id == SAMPLE_MODULE_ID:
+        raise ValueError("请先克隆范例模组")
+    if kind.startswith("custom:"):
+        label = kind[7:]
+        if (not label.strip() or len(label) > 40 or label in ("视觉图", "模组封面图")
+                or any(c in "/\\" or not c.isprintable() for c in label)):
+            raise ValueError("请使用不重复的图片名称，最多 40 字，不含斜杠")
+    elif kind not in ("visual", "cover"):
         raise ValueError("未知的模组图片类型")
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("模组图片不能超过 8 MiB")
@@ -330,6 +338,8 @@ def save_module_asset(conn: sqlite3.Connection, assets_dir: Path, mod_id: str,
             "SELECT asset_id, rel_path FROM module_assets WHERE module_id=? AND kind=?",
             (mod_id, kind),
         ).fetchone()
+        if existing and create_only:
+            raise ValueError("已有同名词条，请在原位置替换图片")
         destination.write_bytes(data)
         if existing:
             old_path = assets_dir / existing["rel_path"]
@@ -374,7 +384,10 @@ def delete_module(conn: sqlite3.Connection, assets_dir: Path, mod_id: str) -> No
     assets = list_module_assets(conn, mod_id)
     try:
         conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM saves WHERE module_id=?", (mod_id,)).fetchone():
+            raise ValueError("仍有存档引用此模组")
         conn.execute("DELETE FROM module_revisions WHERE module_id=?", (mod_id,))
+        conn.execute("DELETE FROM attachments WHERE owner_type='module' AND owner_id=?", (mod_id,))
         conn.execute("DELETE FROM modules WHERE module_id=?", (mod_id,))
         conn.commit()
     except Exception:

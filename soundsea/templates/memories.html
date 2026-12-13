@@ -1,51 +1,35 @@
 {% extends "base.html" %}
-{% block title %}记忆库 · 声海回廊{% endblock %}
+{% block title %}记忆与会话 · 声海回廊{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div>
-    <span class="eyebrow">Memory</span>
-    <h1>记忆库</h1>
-    <p class="lead">手工记忆与生成记忆将在这里统一管理，保留会话与角色引用。页面先立好骨架，等对话功能一起进来。</p>
-  </div>
-  <span class="tag sea">规划中</span>
-</div>
-
-<div class="empty-hero">
-  <svg class="echo-art" viewBox="0 0 120 120" fill="none" aria-hidden="true">
-    <circle cx="60" cy="60" r="10" fill="currentColor" opacity=".7"/>
-    <circle cx="60" cy="60" r="28" stroke="currentColor" stroke-width="2" opacity=".55"/>
-    <circle cx="60" cy="60" r="46" stroke="currentColor" stroke-width="1.6" opacity=".3"/>
-    <circle cx="60" cy="60" r="58" stroke="currentColor" stroke-width="1.2" opacity=".14"/>
-  </svg>
-  <h2>还没有记忆</h2>
-  <p>记忆库会跟随对话记录生长：每次会话结束后，值得留下的片段按角色归档，可检索、可回看，也可手动补一条。</p>
-</div>
-
-<div class="settings-grid" style="margin-top:18px">
-  <div class="set-card">
-    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-message"></use></svg></span>
-    <h3>会话引用</h3>
-    <p>每条记忆保留它来自哪次会话、哪个角色，删除卡片不会悄悄带走上下文。</p>
-  </div>
-  <div class="set-card">
-    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg></span>
-    <h3>手工记忆</h3>
-    <p>像写词条一样直接补录：一句设定、一段往事，随时编辑与归档。</p>
-  </div>
-  <div class="set-card">
-    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg></span>
-    <h3>生成记忆</h3>
-    <p>只有包含唯一内容的生成记忆才按正式数据保存，重复与寒暄不占空间。</p>
-  </div>
-</div>
-
-<div class="panel" style="margin-top:18px">
-  <div class="panel-head">
-    <div class="panel-title">
-      <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>现在的状态
-    </div>
-    <span class="panel-sub">未启用</span>
-  </div>
-  <p class="muted" style="margin:0">数据表 <span class="mono">memories</span> 已经建好，但还没有写入入口。等对话功能落地后，这一页会先出现时间线与角色筛选，再接上生成流程。</p>
+<div class="page-head"><h1>记忆与会话</h1></div>
+<div class="settings-grid">
+  <section class="panel stack">
+    <h2>会话</h2>
+    {% for item in conversations %}<a href="/conversations/{{ item.conversation_id }}">{{ item.title }}</a>{% else %}<p>暂无会话</p>{% endfor %}
+    <form class="stack" method="post" action="/conversations">
+      <label class="field">新会话名称<input name="title" required maxlength="160"></label>
+      <label class="field">角色<select name="card_id"><option value="">无</option>{% for card in characters %}<option value="{{ card.card_id }}">{{ card.name }} · {{ card.card_id }}</option>{% endfor %}</select></label>
+      <label class="field">模组版本<select name="module_id"><option value="">无</option>{% for module in modules %}<option value="{{ module.module_id }}">{{ module.name }} · 修订 {{ module.current_revision }}</option>{% endfor %}</select></label>
+      <button class="btn btn-primary">创建会话</button>
+    </form>
+  </section>
+  <section class="panel stack">
+    <h2>记忆</h2>
+    {% for item in records %}
+    {% set value = item.payload_json | fromjson({}) %}
+    <article class="stack">
+      <span>{{ '生成结果' if item.kind == 'generated' else '手工记忆' }}
+        {% if item.conversation_id %}<a href="/conversations/{{ item.conversation_id }}">来源会话</a>{% endif %}
+      </span>
+      <p style="white-space:pre-wrap">{{ value.body or item.payload_json }}</p>
+    </article>
+    {% else %}<p>暂无记忆</p>{% endfor %}
+    <form class="stack" method="post" action="/memories">
+      <label class="field">记忆类型<select name="kind"><option value="manual">手工记忆</option><option value="generated">已有生成结果</option></select></label>
+      <label class="field">关联会话<select name="conversation_id"><option value="">无</option>{% for item in conversations %}<option value="{{ item.conversation_id }}">{{ item.title }}</option>{% endfor %}</select></label>
+      <label class="field">正文<textarea name="body" required maxlength="20000"></textarea></label>
+      <button class="btn btn-primary">保存记忆</button>
+    </form>
+  </section>
 </div>
 {% endblock %}

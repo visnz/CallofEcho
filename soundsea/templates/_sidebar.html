@@ -30,6 +30,17 @@
          href="/cards?group={{ g|urlencode }}{{ keep }}">{{ g }}{% if not trash %}<span class="chip-n">{{ gc.get(g, 0) }}</span>{% endif %}</a>
       {% endfor %}
     </div>
+    <div class="rail-sort">
+      <select data-card-sort-control aria-label="人设卡排序">
+        <option value="updated">最近更新</option>
+        <option value="newest">入库时间 · 最新在前</option>
+        <option value="oldest">入库时间 · 最早在前</option>
+        <option value="name">名称 · 字母 / 拼音</option>
+        <option value="entries">总卡词条数 · 从多到少</option>
+        <option value="random">随机顺序</option>
+      </select>
+      <button type="button" class="btn btn-ghost btn-sm" data-card-reshuffle hidden>重新打乱</button>
+    </div>
     <div class="rail-view-toggle" role="group" aria-label="卡片栏视图">
       <button class="rail-view-button is-active" type="button" data-rail-view-button="list"
               aria-label="列表视图" aria-pressed="true" title="列表视图">
@@ -54,7 +65,8 @@
     {% for c in sidebar_cards %}
     <a class="rail-item {% if card and card.card_id == c.card_id %}is-current{% endif %}{% if c.is_private %} is-private{% endif %}"
        href="/cards/{{ c.card_id }}{% if group %}?group={{ group|urlencode }}{% endif %}" data-filter-item
-       data-search="{{ c.name }} {{ c.nickname or '' }}">
+       data-search="{{ c.name }} {{ c.nickname or '' }}"
+       {% include "_card_sort_attrs.html" %}>
       {% if c.avatar_asset_id %}
       <img class="rail-avatar" src="/assets/{{ c.avatar_asset_id }}" alt="" loading="lazy">
       {% else %}
@@ -88,7 +100,7 @@
             <option value="framework">框架 JSON（AI 回填）</option>
             <option value="freeform">自由 JSON（AI 车卡，自动映射）</option>
           </select>
-          <input type="file" name="file" accept=".json" required aria-label="选择文件">
+          <input type="file" name="file" accept=".json" multiple required aria-label="选择一个或多个 JSON">
           <button type="button" class="btn btn-ghost btn-sm" data-import-paste>
             <svg class="icon" aria-hidden="true"><use href="#i-paste"></use></svg>从剪贴板读取
           </button>
@@ -107,9 +119,20 @@
       {% if card.deleted_at %}
       <form method="post" action="/cards/{{ card.card_id }}/restore">
         <button class="btn btn-primary btn-block" type="submit">
-          <svg class="icon" aria-hidden="true"><use href="#i-restore"></use></svg>恢复此卡
+          <svg class="icon" aria-hidden="true"><use href="#i-restore"></use></svg>
+          {{ '恢复人物及其版本' if card.root_card_id == card.card_id or card.family_deleted else '恢复此版本' }}
         </button>
       </form>
+      {% if card.card_id != sample_card_id %}
+      <form method="post" action="/cards/{{ card.card_id }}/purge"
+            data-card-label="{{ card.name }}{% if card.root_card_id != card.card_id %} · {{ card.version_name }}{% endif %}"
+            data-card-scope="{{ '人物与全部分卡' if card.root_card_id == card.card_id else '分卡' }}"
+            onsubmit="return confirm('彻底删除' + this.dataset.cardScope + '「' + this.dataset.cardLabel + '」？此操作无法恢复。')">
+        <button class="btn btn-danger btn-block" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>彻底删除
+        </button>
+      </form>
+      {% endif %}
       {% elif card.card_id == sample_card_id %}
       <form method="post" action="/cards/{{ card.card_id }}/sample/refresh">
         <button class="btn btn-primary btn-block" type="submit"
@@ -139,8 +162,8 @@
 
       <div class="tile-grid">
         <form method="post" action="/cards/{{ card.card_id }}/clone">
-          <button class="tile" type="submit" title="克隆一张卡，连同词条与图片">
-            <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>克隆
+          <button class="tile" type="submit" title="另建一张独立卡，不加入当前人物版本组">
+            <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>独立克隆
           </button>
         </form>
         <form method="post" action="/cards/{{ card.card_id }}/pin">
@@ -149,13 +172,15 @@
             <svg class="icon" aria-hidden="true"><use href="#i-pin"></use></svg>{{ '取消置顶' if card.pinned else '置顶' }}
           </button>
         </form>
+        <button class="tile" type="button" data-copy-export="/cards/{{ card.card_id }}/export.json">复制 V3 JSON</button>
         <a class="tile" href="/cards/{{ card.card_id }}/export">
           <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出
         </a>
         <form method="post" action="/cards/{{ card.card_id }}/delete"
-              onsubmit="return confirm('把「{{ card.name }}」移入回收站？之后可以恢复。')">
+              onsubmit="return confirm('{{ '将此人物和所有派生版本移入回收站？之后可以恢复。' if card.root_card_id == card.card_id else '仅将当前版本移入回收站？之后可以恢复。' }}')">
           <button class="tile tile-danger" type="submit">
-            <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>回收站
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
+            {{ '回收人物' if card.root_card_id == card.card_id else '回收此版本' }}
           </button>
         </form>
       </div>

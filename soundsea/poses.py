@@ -10,12 +10,59 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from .cards import new_id, utcnow
-from .library import PAGE_SIZE, image_type
+from .library import PAGE_SIZE, image_type, parse_metadata
 
 GLB_MIME = "model/gltf-binary"
 MODEL_LIMIT = 32 * 1024 * 1024
 THUMBNAIL_LIMIT = 512 * 1024
 SAMPLE_POSE_ID = "pose-tpose-sample"
+
+
+POSE_SPEC = "soundsea_pose"
+POSE_TEXT_FIELDS = ("title", "description", "suggested_use")
+
+
+def pose_sample() -> dict:
+    return {
+        "spec": POSE_SPEC, "schema_version": "1.0",
+        "_instructions": [
+            "你是姿态制作与整理助手。随这份范例提供的 GLB 是声海回廊当前的 Mixamo 共用素体，用它作比例和骨架参考。按用户指定的参考图或文字制作姿态或动作。",
+            "保留 Mixamo 骨骼命名、层级和基准姿态。需交付可读取的 glTF 2.0 二进制 .glb，嵌入所需资源，勿使用 Draco、Meshopt 或 KTX2。静态姿态应当导出实际骨骼变换，动作应烘焙至骨骼动画通道。若只能分析素材，请说明能力范围，不要声称已导出 GLB。",
+            "另附一份 UTF-8 JSON，保留 spec 和 schema_version，替换示例值并删除 _instructions。title 必填，最多 120 字；description 描述成品重心、躯干、手脚和左右关系；suggested_use 写适用场景。这两栏各最多 2000 字，建议简写。",
+            "tags 可填少量检索词。根据实际交付内容写元数据，推测和限制请明确标出。请勿附整段生成提示词、站内 ID、私密开关、本机路径或文件编码。图片和 GLB 单独交付。",
+        ],
+        "title": "回头站姿",
+        "description": "身体重心落在右腿，左腿微屈，右肩略低，头向左后方转。",
+        "suggested_use": "适合角色听见身后有人呼唤时的回眸镜头。",
+        "tags": ["站姿", "回眸", "单腿承重"],
+    }
+
+
+def pose_fields(text: str, fallback) -> tuple[dict, dict]:
+    obj = parse_metadata(text)
+    if obj.get("spec", POSE_SPEC) != POSE_SPEC or str(obj.get("schema_version", "1.0")) != "1.0":
+        raise ValueError("需要 soundsea_pose 1.0 的姿态 JSON")
+    if "_instructions" in obj and obj.get("title") == pose_sample()["title"]:
+        raise ValueError("请先将范例中的姿态内容回填为实际素材")
+    fields = {key: obj.get(key, fallback[key]) for key in POSE_TEXT_FIELDS}
+    for key, limit in zip(POSE_TEXT_FIELDS, (120, 2000, 2000)):
+        value = fields[key]
+        if not isinstance(value, str) or len(value.strip()) > limit:
+            raise ValueError(f"{key} 应为 {limit} 字以内的文本")
+    if not fields["title"].strip():
+        raise ValueError("请在 JSON 中提供姿态名 title")
+    reserved = {*POSE_TEXT_FIELDS, "spec", "schema_version", "pose_id", "asset_id",
+                "is_private", "private", "is_sample", "clip_count", "model_path",
+                "thumbnail_path", "reference_path", "reference_mime"}
+    extras = {key: value for key, value in obj.items()
+              if key not in reserved and not key.startswith("_")}
+    return fields, extras
+
+
+def pose_export(pose: sqlite3.Row) -> dict:
+    return {"spec": POSE_SPEC, "schema_version": "1.0",
+            **{key: pose[key] for key in POSE_TEXT_FIELDS},
+            **json.loads(pose["metadata_json"])}
 
 
 def inspect_glb(data: bytes, *, body: bool = False) -> int:
@@ -157,8 +204,8 @@ def list_poses(conn: sqlite3.Connection, page: int, q: str, hide_private: bool) 
     page = max(1, page)
     needle = f"%{q.strip()}%"
     where = ("WHERE (? = 0 OR is_private = 0) "
-             "AND (title LIKE ? OR description LIKE ? OR suggested_use LIKE ?)")
-    filters = (hide_private, needle, needle, needle)
+             "AND (title LIKE ? OR description LIKE ? OR suggested_use LIKE ? OR metadata_json LIKE ?)")
+    filters = (hide_private, needle, needle, needle, needle)
     total = conn.execute(f"SELECT COUNT(*) FROM poses {where}", filters).fetchone()[0]
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(page, pages)
@@ -245,14 +292,10 @@ def save_pose(
     conn: sqlite3.Connection, assets: Path, pose_id: str | None,
     title: str, description: str, suggested_use: str, is_private: bool,
     model: bytes | None, thumbnail: bytes | None, reference: bytes | None, clear_reference: bool,
+    *, metadata: str = "",
 ) -> str:
-    title, description, suggested_use = title.strip(), description.strip(), suggested_use.strip()
-    if not title or len(title) > 120:
-        raise ValueError("请填写姿态名（最多 120 个字符）")
     if pose_id == SAMPLE_POSE_ID:
         raise ValueError("T-pose 范例卡为只读，请先克隆")
-    if max(len(description), len(suggested_use)) > 2000:
-        raise ValueError("姿态描述和用途推荐各最多 2000 个字符")
     if pose_id is None and model is None:
         raise ValueError("请选择骨架或骨架动画 GLB")
     clip_count = inspect_glb(model) if model is not None else None
@@ -268,7 +311,6 @@ def save_pose(
     new_files = []
     replaced_files = []
     upload_id = new_id("asset")
-    pose_id = pose_id or new_id("pose")
 
     def store(field: str, data: bytes | None, suffix: str) -> str | None:
         before = old[field] if old else None
@@ -284,7 +326,21 @@ def save_pose(
         return rel
 
     try:
+        if pose_id and old is None:
+            raise LookupError("姿态不存在")
+        extras = json.loads(old["metadata_json"]) if old else {}
+        if metadata:
+            fallback = old if old is not None else dict.fromkeys(POSE_TEXT_FIELDS, "")
+            fields, incoming = pose_fields(metadata, fallback)
+            title, description, suggested_use = (fields[key] for key in POSE_TEXT_FIELDS)
+            extras.update(incoming)
+        title, description, suggested_use = title.strip(), description.strip(), suggested_use.strip()
+        if not title or len(title) > 120:
+            raise ValueError("请填写姿态名（最多 120 个字符）")
+        if max(len(description), len(suggested_use)) > 2000:
+            raise ValueError("姿态描述和用途推荐各最多 2000 个字符")
         now = utcnow()
+        pose_id = pose_id or new_id("pose")
         model_path = store("model_path", model, "glb")
         if not model_path:
             raise ValueError("姿态不存在或缺少 GLB")
@@ -304,16 +360,17 @@ def save_pose(
             """INSERT INTO poses(
                    pose_id,title,description,suggested_use,is_private,is_sample,
                    model_path,thumbnail_path,reference_path,reference_mime,
-                   clip_count,created_at,updated_at
-               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   clip_count,created_at,updated_at,metadata_json
+               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(pose_id) DO UPDATE SET
                title=excluded.title, description=excluded.description, suggested_use=excluded.suggested_use,
                is_private=excluded.is_private, model_path=excluded.model_path,
                thumbnail_path=excluded.thumbnail_path, reference_path=excluded.reference_path,
-               reference_mime=excluded.reference_mime, clip_count=excluded.clip_count, updated_at=excluded.updated_at""",
+               reference_mime=excluded.reference_mime, clip_count=excluded.clip_count,
+               updated_at=excluded.updated_at, metadata_json=excluded.metadata_json""",
             (pose_id, title, description, suggested_use, is_private, 0, model_path, thumbnail_path,
              reference_path, reference_mime, clip_count if clip_count is not None else old["clip_count"],
-             old["created_at"] if old else now, now),
+             old["created_at"] if old else now, now, json.dumps(extras, ensure_ascii=False)),
         )
         conn.commit()
     except Exception:
@@ -358,13 +415,13 @@ def clone_pose(conn: sqlite3.Connection, assets: Path, pose_id: str) -> str:
             """INSERT INTO poses(
                    pose_id,title,description,suggested_use,is_private,is_sample,
                    model_path,thumbnail_path,reference_path,reference_mime,
-                   clip_count,created_at,updated_at
-               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   clip_count,created_at,updated_at,metadata_json
+               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (new_pose_id, f"{source['title']}（副本）", source["description"],
              source["suggested_use"], 0, 0, paths["model_path"],
              paths["thumbnail_path"], paths["reference_path"],
              source["reference_mime"] if paths["reference_path"] else None,
-             source["clip_count"], now, now),
+             source["clip_count"], now, now, source["metadata_json"]),
         )
         conn.commit()
     except Exception:

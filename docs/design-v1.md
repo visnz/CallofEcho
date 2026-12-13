@@ -89,10 +89,10 @@
 | 分组 | 字段 |
 | --- | --- |
 | 基础 | `name`、`nickname`、`species`、`gender`、`identity`、`age` |
-| 人设 | `appearance`、`background`、`personality`、`speech_style`、`description` |
+| 人设 | `appearance`、`background`、`personality`、`inner_core`（精神内核）、`highlight_moments`（高光时刻）、`speech_style`、`description` |
 | 情境 | `scenario`、`first_mes`、`alternate_greetings`、`mes_example` |
 | 玩家关系 | `player_relationship`、`player_address`、`player_calls_character`、`intimacy_response`（≤2400 字） |
-| 扩展 | `custom_fields`（{label, value} ≤12）、`life_form`、`character_book`、`system_prompt`、`post_history_instructions` |
+| 扩展 | `custom_fields`（每项包含 label 和 value）、`life_form`、`character_book`、`system_prompt`、`post_history_instructions` |
 | 分享 | `tags`、`creator`、`creator_notes`、`character_version` |
 | 生态扩展 | `extensions.garden`（仅 Garden 特有）、`extensions.soundsea`（`source.card_id` / `source.revision` / `private`，整段往返） |
 

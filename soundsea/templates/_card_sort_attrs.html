@@ -1,0 +1,6 @@
+data-card-sort-id="{{ c.card_id }}"
+data-card-sort-name="{{ c.name }}"
+data-card-sort-created="{{ c.created_at }}"
+data-card-sort-ingest="{{ c.ingest_order }}"
+data-card-sort-entries="{{ c.root_entry_count }}"
+data-card-sort-priority="{{ 2 if c.card_id == sample_card_id else 1 if c.pinned else 0 }}"

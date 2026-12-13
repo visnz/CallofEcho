@@ -78,6 +78,21 @@
       </div>
     </section>
 
+    {% if snapshot %}
+    {% set source_data = snapshot.payload_json | fromjson({}) %}
+    <details class="disclosure">
+      <summary>声优图谱快照 · {{ snapshot.imported_at | dt }}</summary>
+      <div class="disclosure-body stack">
+        {% if snapshot.avatar_asset_id %}
+        <a href="/assets/{{ snapshot.avatar_asset_id }}"><img class="rail-avatar" src="/assets/{{ snapshot.avatar_asset_id }}" alt="已保存的图谱头像" loading="lazy"></a>
+        {% else %}<span class="muted">头像状态 {{ snapshot.source_status }}</span>{% endif %}
+        {% if source_data.summary %}<p>{{ source_data.summary }}</p>{% endif %}
+        <details><summary>已保存的来源字段</summary><pre style="white-space:pre-wrap">{{ source_data | tojson(indent=2) }}</pre></details>
+        <a href="/import/seiyuu/{{ snapshot.source_character_id | urlencode }}">预览来源更新</a>
+      </div>
+    </details>
+    {% endif %}
+
     {# ── 资料：带框表单，点「编辑」原地解锁 ── #}
     {% include "_card_sheet.html" %}
 
@@ -222,10 +237,10 @@
           <button class="shot" type="button" data-zoom="/library-assets/{{ item.asset_id }}" data-caption="{{ item.title }}">
             <img src="/library-thumbnails/{{ item.asset_id }}" alt="{{ item.title }}" loading="lazy">
           </button>
-          <figcaption>{{ item.title }}{% if item.is_private %}<span>隐藏</span>{% endif %}</figcaption>
+          <figcaption>{{ item.title }}{% if item.is_private %}<span>私密</span>{% endif %}</figcaption>
           {% if not card.deleted_at and card.card_id != sample_card_id %}
           <form method="post" action="/cards/{{ card.card_id }}/appearance/{{ item.asset_id }}/unlink" data-appearance-unlink>
-            <button class="gslot-del" type="submit" title="移除引用">×</button>
+            <button class="gslot-del" type="submit" title="解除关联" aria-label="解除关联：{{ item.title }}">×</button>
           </form>
           {% endif %}
         </figure>
@@ -241,6 +256,9 @@
       <summary class="gslot-head">
         <span class="gslot-caret" aria-hidden="true"></span>
         <span class="gslot-name">{{ slot_label }}</span>
+        {% if slot_key == 'avatar' and not imgs %}
+        <a class="search-avatar" href="https://www.google.com/search?tbm=isch&amp;q={{ card.name|urlencode }}" target="_blank" rel="noopener noreferrer" title="用 Google 图片搜索「{{ card.name }}」" aria-label="搜索 {{ card.name }} 的图片">↗</a>
+        {% endif %}
         {% if imgs %}<span class="gslot-count">{{ imgs|length }}</span>{% endif %}
         <button class="btn btn-ghost btn-sm" type="button" data-upload
                 data-slot="{{ slot_key }}" data-slot-label="{{ slot_label }}"
@@ -327,27 +345,6 @@
   </aside>
 
   {# 上传弹窗：选择文件或 Ctrl+V 粘贴 #}
-  <dialog id="upload-dialog" class="upload-dialog" tabindex="-1">
-    <form method="post" action="/cards/{{ card.card_id }}/gallery"
-          enctype="multipart/form-data" id="upload-form">
-      <div class="gslot-head">
-        <strong id="upload-title">上传图片</strong>
-        <button class="gslot-del" type="button" data-close-upload
-                style="position:static;opacity:1" title="关闭">×</button>
-      </div>
-      <input type="hidden" name="slot" id="upload-slot" value="custom">
-      <p class="muted" id="upload-hint" style="margin:.2rem 0 0"></p>
-      <input type="text" name="title" id="upload-name" placeholder="图片标题（自定义图片）"
-             style="margin-top:8px" hidden>
-      <label class="paste-zone" id="paste-zone" for="upload-file">
-        <strong>点击选择图片、拖拽图片到这里，或 Ctrl+V 粘贴</strong>
-        <span class="muted" id="paste-status"></span>
-      </label>
-      <input type="file" name="file" id="upload-file" accept="image/*" hidden>
-      <div class="btn-row">
-        <button class="btn btn-primary btn-sm" type="submit">上传</button>
-      </div>
-    </form>
-  </dialog>
+  {% include "_upload_dialog.html" %}
 </div>
 {% endblock %}

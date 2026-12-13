@@ -9,8 +9,10 @@ import secrets
 import sqlite3
 import time
 from collections import deque
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import jinja2
@@ -22,11 +24,12 @@ from fastapi.staticfiles import StaticFiles
 from . import (
     DATA_VERSION, __version__, cards, exporters as exporters_mod,
     library as library_mod, merge as merge_mod, modules as modules_mod,
-    poses as poses_mod, v3 as v3mod,
+    poses as poses_mod, prompts, v3 as v3mod,
 )
 from .config import Settings, check_storage, load_settings
 from .db import connect, migrate
 from .seiyuu import SeiyuuClient, SeiyuuError
+from .storage import instance_lock
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
@@ -84,6 +87,7 @@ PAGE_GROUPS = [
     ]),
     ("人设", [
         ("appearance", "外貌"), ("background", "背景"), ("personality", "性格"),
+        ("inner_core", "精神内核"), ("highlight_moments", "高光时刻"),
         ("speech_style", "说话方式"), ("description", "人设正文"),
     ]),
     ("情境", [
@@ -101,7 +105,7 @@ PAGE_GROUPS = [
     ]),
 ]
 PAGE_FIELDS = [pair for _, group in PAGE_GROUPS for pair in group]
-WIDE_FIELDS = {"appearance", "background", "personality", "speech_style",
+WIDE_FIELDS = {"appearance", "background", "personality", "inner_core", "highlight_moments", "speech_style",
                "description", "scenario", "first_mes", "mes_example",
                "player_relationship", "intimacy_response", "behavior_response",
                "creator_notes", "system_prompt", "post_history_instructions"}
@@ -183,8 +187,22 @@ def _format_dt(value, fmt="%Y-%m-%d %H:%M"):
     return parsed.astimezone().strftime(fmt)
 
 
-def create_app(settings: Settings) -> FastAPI:
-    app = FastAPI(title="声海回廊", version=__version__)
+def create_app(settings: Settings, *, private: bool = False, replica_status=None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        from .backup import open_read
+        with closing(open_read(settings.db_path)) as reader:
+            actual = int(reader.execute("SELECT value FROM meta WHERE key='data_version'").fetchone()[0])
+        if (private and actual != 10000 + DATA_VERSION) or (not private and actual > DATA_VERSION):
+            raise ValueError("当前运行版本无法打开此数据库")
+        with instance_lock(settings.data_dir):
+            with closing(connect(settings.db_path)) as conn:
+                migrate(conn, private=private)
+                if not private:
+                    cards.ensure_sample_card(conn, v3mod.sample_payload)
+            yield
+
+    app = FastAPI(title="声海回廊", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.started_at = time.time()
     app.state.request_log = deque(maxlen=200)
@@ -198,22 +216,19 @@ def create_app(settings: Settings) -> FastAPI:
 
     def db() -> sqlite3.Connection:
         conn = connect(settings.db_path)
-        migrate(conn)
-        cards.ensure_sample_card(conn, v3mod.sample_payload)
-        return conn
+        try:
+            migrate(conn, private=private)
+            if not private:
+                cards.ensure_sample_card(conn, v3mod.sample_payload)
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     def seiyuu() -> SeiyuuClient:
         return SeiyuuClient(settings.seiyuu_base_url, settings.seiyuu_token)
 
     def render(name: str, active: str = "", **ctx):
-        banner = None
-        try:
-            seiyuu().health()
-        except SeiyuuError as e:
-            banner = (f"图谱离线（{e.kind}），展示本地快照"
-                      if e.kind != "disabled" else None)
-        except Exception:
-            banner = "图谱状态未知"
         # 静态资源版本跟随文件 mtime：改了 app.css/app.js 浏览器必然拉新，
         # 不会被 ?v=固定版本号 的旧缓存卡住
         try:
@@ -222,21 +237,44 @@ def create_app(settings: Settings) -> FastAPI:
         except OSError:
             static_v = __version__
         return HTMLResponse(env.get_template(name).render(
-            banner=banner, active=active, version=__version__, static_v=static_v, **ctx))
+            banner=None, active=active, version=__version__, static_v=static_v,
+            replica=replica_status() if replica_status else None, **ctx))
+
+    def preview_cache_path(key: str) -> Path | None:
+        kind, _, token = key.partition(":")
+        if kind.endswith("-preview") and re.fullmatch(r"[0-9a-f]{32}", token):
+            return settings.cache_dir / "import-previews" / token / f"{kind}.json"
+        return None
 
     def check_idempotent(conn: sqlite3.Connection, key: str) -> dict | None:
+        if "-preview:" in key:
+            path = preview_cache_path(key)
+            try:
+                if path and time.time() - path.stat().st_mtime < 86400:
+                    return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            return None
         row = conn.execute(
             "SELECT result_json FROM idempotency_keys WHERE key=?", (key,)
         ).fetchone()
         return json.loads(row["result_json"]) if row else None
 
-    def record_idempotent(conn: sqlite3.Connection, key: str, result: dict) -> None:
+    def record_idempotent(conn: sqlite3.Connection, key: str, result: dict, *, commit=True) -> None:
+        path = preview_cache_path(key)
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pending = path.with_suffix(".part")
+            pending.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            pending.replace(path)
+            return
         conn.execute(
             "INSERT OR IGNORE INTO idempotency_keys(key, result_json, created_at)"
             " VALUES (?,?,?)",
             (key, json.dumps(result, ensure_ascii=False), cards.utcnow()),
         )
-        conn.commit()
+        if commit:
+            conn.commit()
 
     async def upload_library_item(collection: str, request: Request):
         form = await request.form()
@@ -262,8 +300,12 @@ def create_app(settings: Settings) -> FastAPI:
                 source: str = "", trash: bool = False) -> dict:
         card_list = cards.list_cards(conn, q, source, group, trash)
         avatars = cards.list_avatars(conn, [c["card_id"] for c in card_list])
+        entry_counts = dict(conn.execute(
+            "SELECT card_id, COUNT(*) FROM card_entries GROUP BY card_id"
+        ))
         for c in card_list:
             c["avatar_asset_id"] = avatars.get(c["card_id"])
+            c["root_entry_count"] = entry_counts.get(c["root_card_id"], 0)
         return {
             "sidebar_cards": card_list,
             "groups": cards.list_groups(conn),
@@ -307,11 +349,11 @@ def create_app(settings: Settings) -> FastAPI:
             version = int(row["value"]) if row else -1
             conn.close()
             ok = (settings.data_dir.exists() and settings.assets_dir.exists()
-                  and version == DATA_VERSION)
+                  and version == DATA_VERSION + (10000 if private else 0))
             return JSONResponse(status_code=200 if ok else 503,
                                 content={"data_version": version, "storage_ok": ok})
-        except Exception as exc:
-            return JSONResponse(status_code=503, content={"error": str(exc)})
+        except Exception:
+            return JSONResponse(status_code=503, content={"storage_ok": False})
 
     def _dir_stats(p: Path) -> dict:
         if not p.exists():
@@ -330,10 +372,7 @@ def create_app(settings: Settings) -> FastAPI:
             dver = int(row["value"]) if row else -1
         finally:
             conn.close()
-        try:
-            sg = {"ok": True, "detail": seiyuu().health()}
-        except SeiyuuError as exc:
-            sg = {"ok": False, "kind": exc.kind, "detail": str(exc)}
+        sg = {"ok": bool(settings.seiyuu_token), "detail": "配置状态，实时检查见对接页"}
         try:
             import psutil
             proc = psutil.Process(os.getpid())
@@ -360,49 +399,163 @@ def create_app(settings: Settings) -> FastAPI:
     def home():
         return RedirectResponse("/cards")
 
+    prompts.register(app, db, render, settings.assets_dir)
+
     @app.get("/memories", response_class=HTMLResponse)
     def memories():
-        return render("memories.html", active="memories")
+        with closing(db()) as conn:
+            return render("memories.html", active="memories",
+                          records=conn.execute("SELECT * FROM memories ORDER BY created_at DESC").fetchall(),
+                          conversations=conn.execute("SELECT * FROM conversations ORDER BY created_at DESC").fetchall(),
+                          characters=conn.execute("SELECT card_id,name FROM cards WHERE deleted_at IS NULL ORDER BY name").fetchall(),
+                          modules=conn.execute("SELECT module_id,name,current_revision FROM modules").fetchall())
 
-    def visual_library_page(collection: str, page: int, q: str, tag: str,
-                            category: str = "", media_type: str = "",
-                            include_private: bool = False):
+    @app.post("/memories")
+    def add_memory(body: str = Form(..., min_length=1, max_length=20000),
+                   kind: Literal["manual", "generated"] = Form("manual"),
+                   conversation_id: str = Form(""), card_id: str = Form("")):
+        with closing(db()) as conn, conn:
+            if conversation_id:
+                row = conn.execute("SELECT card_id FROM conversations WHERE conversation_id=?",
+                                   (conversation_id,)).fetchone()
+                if row is None:
+                    raise HTTPException(404, "会话不存在")
+                card_id = row["card_id"]
+            conn.execute("INSERT INTO memories VALUES (?,?,?,?,?,?,?)",
+                         (cards.new_id("memory"), kind, None, conversation_id or None,
+                          card_id or None, json.dumps({"body": body}, ensure_ascii=False), cards.utcnow()))
+        return RedirectResponse("/memories", status_code=303)
+
+    @app.post("/conversations")
+    def add_conversation(title: str = Form(..., min_length=1, max_length=160),
+                         card_id: str = Form(""), module_id: str = Form("")):
+        conversation_id = cards.new_id("conversation")
+        with closing(db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            save_id = None
+            if module_id:
+                module = modules_mod.module_exists(conn, module_id)
+                if module is None:
+                    raise HTTPException(404, "模组不存在")
+                save_id = cards.new_id("save")
+                conn.execute("INSERT INTO saves VALUES (?,?,?,?)",
+                             (save_id, module_id, module["current_revision"], cards.utcnow()))
+            conn.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                         (conversation_id, save_id, card_id or None, title, cards.utcnow()))
+        return RedirectResponse(f"/conversations/{conversation_id}", status_code=303)
+
+    @app.get("/conversations/{conversation_id}", response_class=HTMLResponse)
+    def conversation_page(conversation_id: str):
+        with closing(db()) as conn:
+            conversation = conn.execute(
+                "SELECT c.*,a.name AS character_name,s.module_id,s.module_revision,r.payload_json AS module_payload "
+                "FROM conversations c LEFT JOIN cards a ON a.card_id=c.card_id "
+                "LEFT JOIN saves s ON s.save_id=c.save_id LEFT JOIN module_revisions r "
+                "ON r.module_id=s.module_id AND r.revision=s.module_revision WHERE c.conversation_id=?",
+                (conversation_id,),
+            ).fetchone()
+            if conversation is None:
+                raise HTTPException(404, "会话不存在")
+            messages = conn.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid",
+                                    (conversation_id,)).fetchall()
+            return render("conversation.html", active="memories", conversation=conversation, messages=messages)
+
+    @app.post("/conversations/{conversation_id}")
+    def add_message(conversation_id: str, role: Literal["user", "assistant"] = Form(...),
+                    body: str = Form(..., min_length=1, max_length=50000)):
+        with closing(db()) as conn, conn:
+            if conn.execute("SELECT 1 FROM conversations WHERE conversation_id=?", (conversation_id,)).fetchone() is None:
+                raise HTTPException(404, "会话不存在")
+            conn.execute("INSERT INTO messages VALUES (?,?,?,?,?)",
+                         (cards.new_id("message"), conversation_id, role, body, cards.utcnow()))
+        return RedirectResponse(f"/conversations/{conversation_id}", status_code=303)
+
+    def appearance_url(*, q="", tags=(), tag_match="any", category="", media_type="",
+                       rating=None, include_private=False, page=1):
+        params = [(key, value) for key, value in (
+            ("q", q), ("category", category), ("media_type", media_type),
+            ("include_private", "1" if include_private else ""),
+            ("tag_match", "all" if tag_match == "all" else ""),
+            ("page", page if page > 1 else ""),
+        ) if value]
+        if rating is not None:
+            params.append(("rating", rating))
+        params.extend(("tag", tag) for tag in tags)
+        return "/appearance" + (f"?{urlencode(params)}" if params else "")
+
+    @app.get("/appearance", response_class=HTMLResponse)
+    def appearance_library(page: int = Query(1, ge=1), q: str = "",
+                           tag: list[str] = Query(default=[]),
+                           tag_match: Literal["any", "all"] = "any",
+                           category: str = "", media_type: str = "",
+                           rating: int | None = Query(None, ge=0, le=5),
+                           include_private: bool = False, preview_asset: str = ""):
+        if category and category not in (*library_mod.APPEARANCE_CATEGORIES, "uncategorized"):
+            raise HTTPException(400, "未知的外观分类")
+        if media_type and media_type not in library_mod.APPEARANCE_MEDIA_TYPES:
+            raise HTTPException(400, "未知的素材类型")
+        selected_tags = list(dict.fromkeys(value.strip() for value in tag if value.strip()))
+        filters = dict(q=q, tags=selected_tags, tag_match=tag_match, category=category,
+                       media_type=media_type, rating=rating, include_private=include_private)
+
+        def browse_url(**changes):
+            return appearance_url(**(filters | changes))
+
         conn = db()
         try:
             result = library_mod.list_items(
-                conn, collection, page, q, tag, category=category,
-                media_type=media_type,
-                hide_private=collection == "appearance" and not include_private,
+                conn, "appearance", page, q, selected_tags, category=category,
+                media_type=media_type, rating=rating, hide_private=not include_private,
+                match_all_tags=tag_match == "all",
             )
+            preview_item = None
+            if preview_asset and not any(item["asset_id"] == preview_asset for item in result["items"]):
+                item = library_mod.get_appearance(conn, preview_asset)
+                if item and (include_private or not item["is_private"]):
+                    preview_item = item
             character_cards = [
-                row for row in cards.list_cards(conn)
+                row for row in cards.list_cards(conn, include_versions=True)
                 if row["card_id"] != cards.SAMPLE_CARD_ID
-            ] if collection == "appearance" else []
+            ]
+            tags = library_mod.list_tags(conn, "appearance", include_private=include_private)
             return render(
-                "visual_library.html", active=collection,
-                collection=collection, collection_name=library_mod.COLLECTIONS[collection],
-                items=result["items"], page=result["page"], pages=result["pages"],
-                total=result["total"], q=q, tag=tag,
-                tags=library_mod.list_tags(conn, collection),
-                categories=library_mod.APPEARANCE_CATEGORIES if collection == "appearance" else {},
-                media_types=library_mod.APPEARANCE_MEDIA_TYPES if collection == "appearance" else {},
-                category=category, media_type=media_type, character_cards=character_cards,
+                "visual_library.html", active="appearance",
+                collection="appearance", collection_name=library_mod.COLLECTIONS["appearance"],
+                items=result["items"], preview_item=preview_item,
+                page=result["page"], pages=result["pages"],
+                total=result["total"], q=q, selected_tags=selected_tags, tag_match=tag_match,
+                tags=tags, tag_options=sorted(set(tags) | set(selected_tags), key=str.casefold),
+                browse_url=browse_url, categories=library_mod.APPEARANCE_CATEGORIES,
+                media_types=library_mod.APPEARANCE_MEDIA_TYPES,
+                category=category, media_type=media_type, rating=rating,
+                character_cards=character_cards,
                 basket_limit=library_mod.MAX_BASKET_ITEMS,
                 include_private=include_private,
             )
         finally:
             conn.close()
 
-    @app.get("/appearance", response_class=HTMLResponse)
-    def appearance_library(page: int = Query(1, ge=1), q: str = "", tag: str = "",
-                           category: str = "", media_type: str = "",
-                           include_private: bool = False):
-        if category and category not in (*library_mod.APPEARANCE_CATEGORIES, "uncategorized"):
-            raise HTTPException(400, "未知的外观分类")
-        if media_type and media_type not in library_mod.APPEARANCE_MEDIA_TYPES:
-            raise HTTPException(400, "未知的素材类型")
-        return visual_library_page("appearance", page, q, tag, category, media_type,
-                                   include_private)
+    @app.post("/appearance/tags/merge")
+    def appearance_tag_merge(request: Request, source_tags: list[str] = Form(default=[]),
+                             target_tag: str = Form(""), tag: list[str] = Form(default=[]),
+                             tag_match: Literal["any", "all"] = Form("any"), q: str = Form(""),
+                             category: str = Form(""), media_type: str = Form(""),
+                             rating: int | None = Form(None, ge=0, le=5),
+                             include_private: bool = Form(False)):
+        conn = db()
+        try:
+            target, count = library_mod.merge_appearance_tags(
+                conn, source_tags, target_tag, include_private=include_private,
+            )
+        except ValueError as exc:
+            return _back_with_toast(request, str(exc), fallback="/appearance")
+        finally:
+            conn.close()
+        selected_tags = list(dict.fromkeys(target if value in source_tags else value for value in tag))
+        url = appearance_url(q=q, tags=selected_tags, tag_match=tag_match, category=category,
+                             media_type=media_type, rating=rating, include_private=include_private)
+        toast = urlencode({"toast": f"已合并为「{target}」，更新了 {count} 项素材", "toast_kind": "ok"})
+        return RedirectResponse(url + ("&" if "?" in url else "?") + toast, status_code=303)
 
     @app.get("/poses", response_class=HTMLResponse)
     def pose_library(request: Request, page: int = Query(1, ge=1), q: str = "",
@@ -412,7 +565,7 @@ def create_app(settings: Settings) -> FastAPI:
             seed_path = EXAMPLES_DIR / "Hana_姿态库共用预览模型.glb"
             body = poses_mod.get_body(conn)
             sample = poses_mod.get_pose(conn, poses_mod.SAMPLE_POSE_ID)
-            if seed_path.is_file() and (body is None or sample is None):
+            if not private and seed_path.is_file() and (body is None or sample is None):
                 seed = seed_path.read_bytes()
                 if body is None:
                     poses_mod.replace_body(conn, settings.assets_dir, seed_path.name, seed)
@@ -451,60 +604,82 @@ def create_app(settings: Settings) -> FastAPI:
             conn.close()
         return RedirectResponse("/poses", status_code=303)
 
-    @app.post("/poses/upload")
-    async def pose_upload(request: Request):
-        form = await request.form()
-        fields = {}
-        for field, limit in (("model", poses_mod.MODEL_LIMIT),
-                             ("thumbnail", poses_mod.THUMBNAIL_LIMIT),
-                             ("reference", library_mod.MAX_BYTES)):
-            upload = form.get(field)
-            fields[field] = await upload.read(limit + 1) if (
-                isinstance(upload, StarletteUploadFile) and upload.filename
-            ) else None
+    @app.get("/poses/sample.json")
+    def pose_sample():
+        return Response(json.dumps(poses_mod.pose_sample(), ensure_ascii=False, indent=2),
+                        media_type="application/json",
+                        headers=_attachment_headers("soundsea_pose_sample.json", "pose.json"))
+
+    @app.get("/poses/{pose_id}/export.json")
+    def pose_export(pose_id: str):
         conn = db()
         try:
-            try:
-                poses_mod.save_pose(
-                    conn, settings.assets_dir, None, str(form.get("title", "")),
-                    str(form.get("description", "")), str(form.get("suggested_use", "")),
-                    str(form.get("is_private", "")) == "1", fields["model"],
-                    fields["thumbnail"], fields["reference"], False,
-                )
-            except ValueError as exc:
-                return _back_with_toast(request, str(exc), fallback="/poses")
+            pose = poses_mod.get_pose(conn, pose_id)
+            if not pose:
+                raise HTTPException(404, "姿态不存在")
+            filename = "soundsea_pose-" + _filename_part(pose["title"], "姿态") + ".json"
+            return Response(json.dumps(poses_mod.pose_export(pose), ensure_ascii=False, indent=2),
+                            media_type="application/json",
+                            headers=_attachment_headers(filename, "pose.json"))
         finally:
             conn.close()
-        return _back_with_toast(request, "姿态已加入姿态库", "ok", fallback="/poses")
+
+    @app.post("/poses/preview")
+    async def pose_preview(request: Request):
+        form = await request.form()
+        conn = db()
+        try:
+            pose_id = form.get("asset_id")
+            fallback = poses_mod.get_pose(conn, pose_id) if pose_id else dict.fromkeys(poses_mod.POSE_TEXT_FIELDS, "")
+            if fallback is None:
+                raise HTTPException(404, "姿态不存在")
+            fields, _ = poses_mod.pose_fields(str(form.get("metadata", "")), fallback)
+            return fields
+        except (ValueError, RecursionError) as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            conn.close()
+
+    @app.post("/poses/upload")
+    async def pose_upload(request: Request):
+        return await _save_pose(request, None)
 
     @app.post("/poses/{pose_id}/edit")
     async def pose_edit(pose_id: str, request: Request):
+        return await _save_pose(request, pose_id)
+
+    async def _save_pose(request: Request, pose_id: str | None):
         form = await request.form()
-        fields = {}
+        json_response = request.headers.get("accept") == "application/json"
+        uploads = {}
         for field, limit in (("model", poses_mod.MODEL_LIMIT),
                              ("thumbnail", poses_mod.THUMBNAIL_LIMIT),
                              ("reference", library_mod.MAX_BYTES)):
             upload = form.get(field)
-            fields[field] = await upload.read(limit + 1) if (
+            uploads[field] = await upload.read(limit + 1) if (
                 isinstance(upload, StarletteUploadFile) and upload.filename
             ) else None
         conn = db()
+        is_private = form.get("is_private") == "1"
         try:
-            try:
-                poses_mod.save_pose(
-                    conn, settings.assets_dir, pose_id, str(form.get("title", "")),
-                    str(form.get("description", "")), str(form.get("suggested_use", "")),
-                    str(form.get("is_private", "")) == "1", fields["model"],
-                    fields["thumbnail"], fields["reference"],
-                    str(form.get("clear_reference", "")) == "1",
-                )
-            except LookupError as exc:
-                raise HTTPException(404, str(exc))
-            except ValueError as exc:
-                return _back_with_toast(request, str(exc), fallback="/poses")
+            saved_id = poses_mod.save_pose(
+                conn, settings.assets_dir, pose_id, str(form.get("title", "")),
+                str(form.get("description", "")), str(form.get("suggested_use", "")),
+                is_private, uploads["model"], uploads["thumbnail"], uploads["reference"],
+                form.get("clear_reference") == "1", metadata=str(form.get("metadata", "")).strip(),
+            )
+        except LookupError as exc:
+            raise HTTPException(404, str(exc))
+        except (ValueError, RecursionError) as exc:
+            if json_response:
+                return JSONResponse({"detail": str(exc)}, status_code=400)
+            return _back_with_toast(request, str(exc), fallback="/poses")
         finally:
             conn.close()
-        return _back_with_toast(request, "姿态已更新", "ok", fallback="/poses")
+        message = "姿态已更新" if pose_id else "姿态已加入姿态库"
+        if json_response:
+            return {"message": message, "selected": saved_id}
+        return _back_with_toast(request, message, "ok", fallback="/poses")
 
     @app.post("/poses/{pose_id}/clone")
     def pose_clone(pose_id: str):
@@ -533,7 +708,7 @@ def create_app(settings: Settings) -> FastAPI:
         return _back_with_toast(request, "姿态已删除", "ok", fallback="/poses")
 
     @app.get("/poses/body/model")
-    def pose_body_model():
+    def pose_body_model(download: bool = False):
         conn = db()
         try:
             body = poses_mod.get_body(conn)
@@ -544,10 +719,11 @@ def create_app(settings: Settings) -> FastAPI:
         path = settings.assets_dir / "poses" / "bodies" / f"{body['model_id']}.glb"
         if not path.is_file():
             raise HTTPException(404, "共用素体文件缺失")
-        return FileResponse(path, media_type=poses_mod.GLB_MIME)
+        filename = _filename_part(Path(body["filename"]).stem, "Mixamo-body") + ".glb"
+        return FileResponse(path, media_type=poses_mod.GLB_MIME, filename=filename if download else None)
 
     @app.get("/poses/{pose_id}/{kind}")
-    def pose_asset(pose_id: str, kind: str):
+    def pose_asset(pose_id: str, kind: str, download: bool = False):
         fields = {"model": "model_path", "thumbnail": "thumbnail_path", "reference": "reference_path"}
         if kind not in fields:
             raise HTTPException(404, "姿态素材不存在")
@@ -565,38 +741,61 @@ def create_app(settings: Settings) -> FastAPI:
         media = poses_mod.GLB_MIME if kind == "model" else (
             "image/png" if kind == "thumbnail" else pose["reference_mime"]
         )
-        return FileResponse(path, media_type=media)
+        filename = (_filename_part(pose["title"], "姿态") + ".glb") if download and kind == "model" else None
+        return FileResponse(path, media_type=media, filename=filename)
+
+    @app.get("/appearance/sample.json")
+    def appearance_sample():
+        return Response(json.dumps(library_mod.appearance_sample(), ensure_ascii=False, indent=2),
+                        media_type="application/json",
+                        headers=_attachment_headers("soundsea_appearance_sample.json", "appearance.json"))
+
+    @app.get("/appearance/{asset_id}/export.json")
+    def appearance_export(asset_id: str):
+        conn = db()
+        try:
+            item = library_mod.get_appearance(conn, asset_id)
+            if not item:
+                raise HTTPException(404, "素材不存在")
+            filename = "soundsea_appearance-" + _filename_part(item["title"], "素材") + ".json"
+            return Response(json.dumps(library_mod.appearance_export(item), ensure_ascii=False, indent=2),
+                            media_type="application/json",
+                            headers=_attachment_headers(filename, "appearance.json"))
+        finally:
+            conn.close()
+
+    def _appearance_fields(conn, form, asset_id):
+        text = str(form.get("metadata", "")).strip()
+        if text:
+            existing = library_mod.get_appearance(conn, asset_id) if asset_id else None
+            if asset_id and not existing:
+                raise HTTPException(404, "素材不存在")
+            return library_mod.appearance_fields(text, existing)
+        return {key: str(form.get(key, "")) for key in ("title", "notes", "tags", "category", "media_type")}
+
+    @app.post("/appearance/preview")
+    async def appearance_preview(request: Request):
+        form = await request.form()
+        conn = db()
+        try:
+            fields = _appearance_fields(conn, form, form.get("asset_id"))
+            return {"title": fields["title"], "tags": fields["tags"],
+                    "category": library_mod.APPEARANCE_CATEGORIES.get(fields["category"], "暂未分类"),
+                    "media_type": library_mod.APPEARANCE_MEDIA_TYPES.get(fields["media_type"], "未指定")}
+        except (ValueError, RecursionError) as exc:
+            raise HTTPException(400, str(exc))
+        finally:
+            conn.close()
 
     @app.post("/appearance/upload")
     async def appearance_upload(request: Request):
-        form = await request.form()
-        upload = form.get("file")
-        data = await upload.read(library_mod.MAX_BYTES + 1) if (
-            isinstance(upload, StarletteUploadFile) and upload.filename
-        ) else None
-        sources = []
-        for source in form.getlist("sources"):
-            if isinstance(source, StarletteUploadFile) and source.filename:
-                sources.append(await source.read(library_mod.MAX_BYTES + 1))
-        conn = db()
-        try:
-            try:
-                library_mod.save_appearance(
-                    conn, settings.assets_dir, title=str(form.get("title", "")),
-                    notes=str(form.get("notes", "")), tags=str(form.get("tags", "")),
-                    category=str(form.get("category", "")),
-                    media_type=str(form.get("media_type", "")),
-                    is_private=str(form.get("is_private", "")) == "1",
-                    data=data, source_images=sources,
-                )
-            except ValueError as exc:
-                return _back_with_toast(request, str(exc))
-        finally:
-            conn.close()
-        return _back_with_toast(request, "外观素材已加入图库", "ok")
+        return await _save_appearance(request, None)
 
     @app.post("/appearance/{asset_id}/edit")
     async def appearance_edit(asset_id: str, request: Request):
+        return await _save_appearance(request, asset_id)
+
+    async def _save_appearance(request: Request, asset_id: str | None):
         form = await request.form()
         upload = form.get("file")
         data = await upload.read(library_mod.MAX_BYTES + 1) if (
@@ -608,23 +807,29 @@ def create_app(settings: Settings) -> FastAPI:
                 sources.append(await source.read(library_mod.MAX_BYTES + 1))
         conn = db()
         try:
-            try:
-                library_mod.save_appearance(
-                    conn, settings.assets_dir, title=str(form.get("title", "")),
-                    notes=str(form.get("notes", "")), tags=str(form.get("tags", "")),
-                    category=str(form.get("category", "")),
-                    media_type=str(form.get("media_type", "")),
-                    is_private=str(form.get("is_private", "")) == "1",
-                    data=data, source_images=sources, asset_id=asset_id,
-                    remove_sources=tuple(str(value) for value in form.getlist("remove_source")),
-                )
-            except LookupError as exc:
-                raise HTTPException(404, str(exc))
-            except ValueError as exc:
-                return _back_with_toast(request, str(exc))
+            fields = _appearance_fields(conn, form, asset_id)
+            raw_rating = form.get("rating")
+            if raw_rating is not None and raw_rating not in ("0", "1", "2", "3", "4", "5"):
+                raise ValueError("评级需要是 0 到 5 星")
+            library_mod.save_appearance(
+                conn, settings.assets_dir, **fields,
+                is_private=str(form.get("is_private", "")) == "1",
+                data=data, source_images=sources, asset_id=asset_id,
+                rating=int(raw_rating) if raw_rating is not None else None,
+                remove_sources=tuple(str(value) for value in form.getlist("remove_source")),
+            )
+        except LookupError as exc:
+            raise HTTPException(404, str(exc))
+        except (ValueError, RecursionError) as exc:
+            if request.headers.get("accept") == "application/json":
+                return JSONResponse({"detail": str(exc)}, status_code=400)
+            return _back_with_toast(request, str(exc), fallback="/appearance")
         finally:
             conn.close()
-        return _back_with_toast(request, "外观素材已更新", "ok")
+        message = "外观素材已更新" if asset_id else "外观素材已加入图库"
+        if request.headers.get("accept") == "application/json":
+            return {"message": message}
+        return _back_with_toast(request, message, "ok", fallback="/appearance")
 
     @app.post("/appearance/basket/link")
     async def appearance_basket_link(request: Request):
@@ -792,6 +997,7 @@ def create_app(settings: Settings) -> FastAPI:
             card = cards.get_card_any(conn, card_id)
             if not card:
                 raise HTTPException(404, "卡片不存在")
+            card["payload"] = v3mod.empty_payload() | card["payload"]
             ctx = sidebar(conn, q, group, source, bool(card["deleted_at"]))
             snapshot = cards.get_snapshot_for_card(conn, card_id)
             origin = (card["payload"].get("extensions") or {}).get("garden_module") or {}
@@ -802,6 +1008,8 @@ def create_app(settings: Settings) -> FastAPI:
             kv_pairs = {f: v3mod.parse_kv_lines(card["payload"].get(f))
                         for f in KV_FIELDS}
             return render("card_detail.html", active="cards", card=card,
+                          card_versions=cards.list_card_versions(
+                              conn, card_id, include_deleted=bool(card["deleted_at"])),
                           entries=cards.list_entries(conn, card_id),
                           revisions=cards.list_revisions(conn, card_id),
                           snapshot=snapshot, gallery=cards.list_gallery(conn, card_id),
@@ -852,10 +1060,14 @@ def create_app(settings: Settings) -> FastAPI:
         if cf_raw:
             try:
                 cf = json.loads(cf_raw)
-                if isinstance(cf, list):
-                    payload["custom_fields"] = cf[:12]
             except json.JSONDecodeError:
                 raise HTTPException(400, "自定义字段不是合法 JSON 数组")
+            if not isinstance(cf, list):
+                raise HTTPException(400, "自定义字段必须是 JSON 数组")
+            errors = v3mod.validate_card({"custom_fields": cf}, require_name=False)
+            if errors:
+                raise HTTPException(400, "；".join(errors))
+            payload["custom_fields"] = cf
         alt = str(form.get("alternate_greetings", "")).strip().replace("\r\n", "\n").replace("\r", "\n")
         payload["alternate_greetings"] = [g for g in alt.split("\n---\n") if g.strip()] if alt else []
         payload["tags"] = [t.strip() for t in str(form.get("tags", "")).split(",") if t.strip()]
@@ -869,7 +1081,7 @@ def create_app(settings: Settings) -> FastAPI:
             if not card:
                 raise HTTPException(404, "卡片不存在")
             return render("card_form.html", active="cards", card=card,
-                          payload=card["payload"],
+                          payload=v3mod.empty_payload() | card["payload"],
                           page_fields=PAGE_FIELDS, page_groups=PAGE_GROUPS,
                           wide_fields=WIDE_FIELDS)
         finally:
@@ -892,6 +1104,38 @@ def create_app(settings: Settings) -> FastAPI:
             cards.update_card(conn, card_id, payload,
                               payload.get("name") or "未命名",
                               payload.get("nickname") or "", str(note))
+        finally:
+            conn.close()
+        return RedirectResponse(f"/cards/{card_id}", status_code=303)
+
+    @app.post("/cards/{card_id}/versions")
+    def card_version_create(card_id: str, request: Request,
+                             version_name: str = Form(...)):
+        if card_id == cards.SAMPLE_CARD_ID:
+            raise HTTPException(400, "范例卡不能派生版本")
+        conn = db()
+        try:
+            try:
+                version_id = cards.clone_card(
+                    conn, settings.assets_dir, card_id, version_name=version_name,
+                )
+            except (KeyError, ValueError, sqlite3.IntegrityError) as exc:
+                return _back_with_toast(request, str(exc), "error")
+        finally:
+            conn.close()
+        return RedirectResponse(f"/cards/{version_id}?edit=1", status_code=303)
+
+    @app.post("/cards/{card_id}/version-name")
+    def card_version_rename(card_id: str, request: Request,
+                            version_name: str = Form(...)):
+        conn = db()
+        try:
+            try:
+                cards.rename_card_version(conn, card_id, version_name)
+            except KeyError:
+                raise HTTPException(404, "版本不存在")
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                return _back_with_toast(request, str(exc), "error")
         finally:
             conn.close()
         return RedirectResponse(f"/cards/{card_id}", status_code=303)
@@ -931,15 +1175,38 @@ def create_app(settings: Settings) -> FastAPI:
             conn.close()
         return RedirectResponse(f"/cards/{card_id}", status_code=303)
 
+    @app.post("/cards/bulk")
+    def card_bulk(request: Request, action: str = Form(...), card_ids: list[str] = Form(default=[]),
+                  group_name: str = Form("")):
+        conn = db()
+        try:
+            count = cards.bulk_update(conn, card_ids, action, group_name)
+        except ValueError as exc:
+            return _back_with_toast(request, str(exc))
+        finally:
+            conn.close()
+        message = {
+            "group": f"已将 {count} 张人设卡移入「{group_name.strip()}」",
+            "ungroup": f"已将 {count} 张人设卡移出分组",
+            "trash": f"已将 {count} 张人设卡及其派生版本移入回收站",
+        }[action]
+        return _back_with_toast(request, message, "ok")
+
     @app.post("/cards/{card_id}/delete")
-    def card_delete(card_id: str):
+    def card_delete(card_id: str, version_only: bool = Form(False)):
         if card_id == cards.SAMPLE_CARD_ID:
             raise HTTPException(400, "样例卡不能删除")
         conn = db()
         try:
+            root_id = cards.get_card_version_info(conn, card_id)["root_card_id"]
+            if version_only and root_id == card_id:
+                raise HTTPException(400, "此入口只用于回收分卡")
             cards.soft_delete(conn, card_id)
         finally:
             conn.close()
+        if root_id != card_id:
+            query = urlencode({"toast": "分卡已移入回收站", "toast_kind": "ok"})
+            return RedirectResponse(f"/cards/{root_id}?{query}", status_code=303)
         return RedirectResponse("/cards", status_code=303)
 
     @app.post("/cards/{card_id}/sample/refresh")
@@ -1005,10 +1272,34 @@ def create_app(settings: Settings) -> FastAPI:
     def card_restore(card_id: str):
         conn = db()
         try:
-            cards.restore_card(conn, card_id)
+            renamed = cards.restore_card(conn, card_id)
+        except KeyError:
+            raise HTTPException(404, "卡片不存在")
         finally:
             conn.close()
-        return RedirectResponse(f"/cards/{card_id}", status_code=303)
+        target = f"/cards/{card_id}"
+        if renamed:
+            names = "、".join(f"「{new_name}」" for _, new_name in renamed)
+            query = urlencode({"toast": f"原版本名已被占用，已恢复为 {names}", "toast_kind": "ok"})
+            target += f"?{query}"
+        return RedirectResponse(target, status_code=303)
+
+    @app.post("/cards/{card_id}/purge")
+    def card_purge(card_id: str, request: Request):
+        conn = db()
+        try:
+            count, failures = cards.purge_card(conn, settings.assets_dir, card_id)
+        except KeyError:
+            raise HTTPException(404, "卡片不存在")
+        except ValueError as exc:
+            return _back_with_toast(request, str(exc), fallback="/cards?trash=1")
+        finally:
+            conn.close()
+        toast = f"已彻底删除 {count} 张卡片"
+        if failures:
+            toast += f"，有 {failures} 个附件文件未能清理"
+        query = urlencode({"trash": 1, "toast": toast, "toast_kind": "error" if failures else "ok"})
+        return RedirectResponse(f"/cards?{query}", status_code=303)
 
     @app.post("/cards/{card_id}/clone")
     def card_clone(card_id: str):
@@ -1120,7 +1411,15 @@ def create_app(settings: Settings) -> FastAPI:
         path = settings.assets_dir / asset["rel_path"]
         if not path.exists():
             raise HTTPException(404, "资源文件缺失")
-        return FileResponse(path, media_type=asset["mime"])
+        mime = asset["mime"]
+        if mime == "image/*":
+            try:
+                mime, _ = library_mod.image_type(path.read_bytes())
+            except (OSError, ValueError):
+                mime = ""
+        if mime in {value[0] for value in library_mod.IMAGE_FORMATS.values()}:
+            return FileResponse(path, media_type=mime, headers={"X-Content-Type-Options": "nosniff"})
+        return FileResponse(path, media_type="application/octet-stream", filename=f"{asset_id}.bin")
 
     # ------------------------------------------------------------ 导出与框架 JSON
 
@@ -1155,6 +1454,20 @@ def create_app(settings: Settings) -> FastAPI:
                 p = settings.assets_dir / a["rel_path"]
                 if p.exists() and all(rp != a["rel_path"] for rp, _ in asset_files):
                     asset_files.append((a["rel_path"], p.read_bytes()))
+            original = conn.execute("SELECT rel_path FROM v3_originals WHERE card_id=?", (card_id,)).fetchone()
+            if original:
+                from .backup import safe_path
+                p = safe_path(settings.assets_dir, original["rel_path"])
+                if p.is_file():
+                    asset_files.append((original["rel_path"], p.read_bytes()))
+            extensions = dict(card["payload"].get("extensions") or {})
+            soundsea_ext = dict(extensions.get("soundsea") or {})
+            source = dict(soundsea_ext.get("source") or {})
+            source["card_id"] = source.get("card_id") or card_id
+            source["revision"] = str(card["current_revision"])
+            soundsea_ext["source"] = source
+            extensions["soundsea"] = soundsea_ext
+            card["payload"]["extensions"] = extensions
             return card, entries, asset_files
         finally:
             conn.close()
@@ -1208,9 +1521,10 @@ def create_app(settings: Settings) -> FastAPI:
                          fallback: str = "/cards") -> RedirectResponse:
         """回到来源页并在右侧弹出提示。只接受站内路径，防止开放跳转。"""
         ref = urlsplit(request.headers.get("referer") or "")
-        path = ref.path if ref.path.startswith("/") and not ref.path.startswith("//") else fallback
-        if ref.netloc and ref.netloc != request.url.netloc:
-            path = fallback
+        if (not ref.path.startswith("/") or ref.path.startswith("//")
+                or (ref.netloc and ref.netloc != request.url.netloc)):
+            ref = urlsplit(fallback)
+        path = ref.path
         query = [(k, v) for k, v in parse_qsl(ref.query) if k not in ("toast", "toast_kind")]
         query += [("toast", message[:600]), ("toast_kind", kind)]
         return RedirectResponse(f"{path}?{urlencode(query)}", status_code=303)
@@ -1247,50 +1561,121 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(400, str(exc) or "文件结构不符合预期")
         return {"payload": payload, "summary": summary, "kind": kind}
 
+    def card_import_status(conn, candidate):
+        same = conn.execute("SELECT card_id FROM v3_originals WHERE sha256=? LIMIT 1",
+                            (candidate["digest"],)).fetchone()
+        if same:
+            return "重复，打开已有卡片", same[0]
+        source = (((candidate["payload"].get("extensions") or {}).get("soundsea") or {}).get("source") or {})
+        source_id = source.get("card_id")
+        if isinstance(source_id, str) and source_id:
+            row = conn.execute(
+                "SELECT c.card_id,c.current_revision FROM cards c JOIN card_revisions r ON c.card_id=r.card_id "
+                "AND c.current_revision=r.revision WHERE c.card_id=? "
+                "OR json_extract(r.payload_json,'$.extensions.soundsea.source.card_id')=? LIMIT 1",
+                (source_id, source_id),
+            ).fetchone()
+            if row:
+                incoming = source.get("revision") or "未注明"
+                return f"同 ID，来稿修订 {incoming}，保留既有修订 {row[1]}", row[0]
+        return "新增", ""
+
+    def stage_original(token, content):
+        digest = cards.sha256_bytes(content)
+        path = settings.cache_dir / "import-previews" / token / digest
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return digest
+
+    def install_original(token, digest):
+        from .backup import SHA256
+        if not SHA256.fullmatch(digest) or not re.fullmatch(r"[0-9a-f]{32}", token):
+            raise HTTPException(400, "导入预览已失效")
+        try:
+            content = (settings.cache_dir / "import-previews" / token / digest).read_bytes()
+        except OSError:
+            raise HTTPException(409, "预览原件已清理，请重新预览")
+        if cards.sha256_bytes(content) != digest:
+            raise HTTPException(409, "预览原件已变化，请重新预览")
+        rel = f"originals/{digest}.json"
+        path = settings.assets_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_file():
+            temp = path.with_name(f".{secrets.token_hex(16)}.part")
+            try:
+                temp.write_bytes(content)
+                temp.replace(path)
+            finally:
+                temp.unlink(missing_ok=True)
+        elif cards.sha256_bytes(path.read_bytes()) != digest:
+            raise HTTPException(409, "原件校验失败")
+        return rel, len(content)
+
     @app.post("/import/card", response_class=HTMLResponse)
-    async def import_card_preview(request: Request, file: UploadFile, kind: str = Form("v3")):
-        try:
-            parsed = _import_preview_conn(await file.read(), kind)
-        except HTTPException as exc:
-            name = file.filename or "文件"
-            return _back_with_toast(request, f"「{name}」导入失败：{exc.detail}")
-        kind = parsed["kind"]
+    async def import_card_preview(request: Request, file: list[UploadFile], kind: str = Form("v3")):
+        rows, valid = [], []
+        if len(file) > 100:
+            return _back_with_toast(request, "每次最多导入 100 张卡")
         token = secrets.token_hex(16)
-        conn = db()
-        try:
-            record_idempotent(conn, f"card-preview:{token}",
-                              {"payload": parsed["payload"], "kind": kind,
-                               "filename": file.filename})
-        finally:
-            conn.close()
-        return render("import_card_preview.html", active="cards",
-                      payload=parsed["payload"], summary=parsed["summary"],
-                      token=token, filename=file.filename)
+        with closing(db()) as conn:
+            for upload in file:
+                name = upload.filename or "文件"
+                try:
+                    content = await upload.read(2 * 1024**2 + 1)
+                    if len(content) > 2 * 1024**2:
+                        raise HTTPException(400, "单卡超过 2 MiB")
+                    parsed = _import_preview_conn(content, kind)
+                except HTTPException as exc:
+                    if len(file) == 1:
+                        return _back_with_toast(request, f"「{name}」导入失败：{exc.detail}")
+                    rows.append({"filename": name, "error": exc.detail})
+                    continue
+                candidate = {"payload": parsed["payload"], "kind": parsed["kind"],
+                             "digest": stage_original(token, content)}
+                outcome, _ = card_import_status(conn, candidate)
+                rows.append({"filename": name, "outcome": outcome, **parsed["summary"]})
+                valid.append(candidate)
+            if valid:
+                record_idempotent(conn, f"card-preview:{token}", {"batch": valid})
+        if len(file) > 1:
+            return render("import_batch.html", active="cards", rows=rows, count=len(valid), token=token)
+        return render("import_card_preview.html", active="cards", payload=parsed["payload"],
+                      summary=parsed["summary"], token=token, filename=name, outcome=outcome)
 
     @app.post("/import/card/confirm")
     def import_card_confirm(token: str = Form(...)):
         key = f"card-import:{token}"
-        conn = db()
-        try:
-            cached = check_idempotent(conn, key)
-            if cached:
-                return RedirectResponse(f"/cards/{cached['card_id']}", status_code=303)
-            preview = check_idempotent(conn, f"card-preview:{token}")
-            if not preview:
-                raise HTTPException(400, "确认令牌无效或已过期")
-            payload = preview["payload"]
-            kind = preview.get("kind", "v3")
-            source_type = "v3" if kind == "v3" else "manual"
-            kind_label = {"v3": "V3", "framework": "框架 JSON", "freeform": "自由 JSON"}.get(kind, kind)
-            card_id = cards.create_card(
-                conn, payload.get("name") or "未命名", payload, source_type,
-                payload.get("nickname") or "",
-                f"{kind_label} 导入（{preview.get('filename', '')}）",
-            )
-            record_idempotent(conn, key, {"card_id": card_id})
-        finally:
-            conn.close()
-        return RedirectResponse(f"/cards/{card_id}", status_code=303)
+        with closing(db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            result = check_idempotent(conn, key)
+            if not result:
+                preview = check_idempotent(conn, f"card-preview:{token}")
+                if not preview or not all("digest" in e for e in preview.get("batch", [{}])):
+                    raise HTTPException(400, "确认令牌无效，请重新预览")
+                ids = []
+                created = 0
+                for entry in preview["batch"]:
+                    _, existing = card_import_status(conn, entry)
+                    if existing:
+                        ids.append(existing)
+                        continue
+                    digest = entry["digest"]
+                    rel, _ = install_original(token, digest)
+                    payload = entry["payload"]
+                    card_id = cards.create_card(conn, payload.get("name") or "未命名", payload,
+                                               "v3" if entry["kind"] == "v3" else "manual",
+                                               payload.get("nickname") or "", "确认导入", commit=False)
+                    conn.execute("INSERT INTO v3_originals VALUES (?,?,?,?)",
+                                 (card_id, rel, digest, cards.utcnow()))
+                    ids.append(card_id)
+                    created += 1
+                result = {"card_id": ids[0], "count": created, "total": len(ids)}
+                record_idempotent(conn, key, result, commit=False)
+        if result.get("total", 1) > 1:
+            query = urlencode({"toast": f"新增 {result['count']} 张，跳过 {result['total'] - result['count']} 张",
+                               "toast_kind": "ok"})
+            return RedirectResponse(f"/cards?{query}", status_code=303)
+        return RedirectResponse(f"/cards/{result['card_id']}", status_code=303)
 
     # ------------------------------------------------------------ 模组
 
@@ -1299,7 +1684,7 @@ def create_app(settings: Settings) -> FastAPI:
         conn = db()
         try:
             sample_path = EXAMPLES_DIR / "soundsea_module_sample.json"
-            if sample_path.is_file():
+            if not private and sample_path.is_file():
                 modules_mod.ensure_sample_module(
                     conn, json.loads(sample_path.read_text(encoding="utf-8"))
                 )
@@ -1311,7 +1696,10 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/modules/import", response_class=HTMLResponse)
     async def module_import_preview(file: UploadFile):
         try:
-            raw = json.loads((await file.read()).decode("utf-8"))
+            content = await file.read(8 * 1024**2 + 1)
+            if len(content) > 8 * 1024**2:
+                raise ValueError("模组文件超过 8 MiB")
+            raw = json.loads(content.decode("utf-8-sig"))
             raw = modules_mod.parse_module(raw)
         except json.JSONDecodeError:
             raise HTTPException(400, "文件不是合法 JSON")
@@ -1321,35 +1709,45 @@ def create_app(settings: Settings) -> FastAPI:
         manifest = raw["module"]["manifest"]
         conn = db()
         try:
-            record_idempotent(conn, f"module-preview:{token}", {"raw": raw,
-                              "filename": file.filename})
+            digest = stage_original(token, content)
+            existing = modules_mod.module_exists(conn, manifest["mod_id"])
+            identical = conn.execute(
+                "SELECT 1 FROM attachments WHERE owner_type='module' AND owner_id=? AND sha256=?",
+                (manifest["mod_id"], digest),
+            ).fetchone()
+            outcome = ("重复，打开已有模组" if identical else "同 ID，保留既有版本") if existing else "新增"
+            record_idempotent(conn, f"module-preview:{token}", {"raw": raw, "digest": digest})
         finally:
             conn.close()
         return render("module_import_preview.html", active="modules",
-                      manifest=manifest, raw=raw, token=token, filename=file.filename)
+                      manifest=manifest, raw=raw, token=token, filename=file.filename, outcome=outcome)
 
     @app.post("/modules/import/confirm")
     def module_import_confirm(token: str = Form(...)):
         key = f"module-import:{token}"
-        conn = db()
-        try:
+        with closing(db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             cached = check_idempotent(conn, key)
             if cached:
                 return RedirectResponse(f"/modules/{cached['module_id']}", status_code=303)
             preview = check_idempotent(conn, f"module-preview:{token}")
-            if not preview:
-                raise HTTPException(400, "确认令牌无效或已过期")
-            result = modules_mod.import_module(conn, preview["raw"])
-            record_idempotent(conn, key, {"module_id": result["module_id"]})
-        finally:
-            conn.close()
-        return RedirectResponse(f"/modules/{result['module_id']}", status_code=303)
+            if not preview or "digest" not in preview:
+                raise HTTPException(400, "确认令牌无效，请重新预览")
+            mod_id = preview["raw"]["module"]["manifest"]["mod_id"]
+            if not modules_mod.module_exists(conn, mod_id):
+                digest = preview["digest"]
+                rel, size = install_original(token, digest)
+                modules_mod.import_module(conn, preview["raw"], commit=False)
+                conn.execute("INSERT INTO attachments VALUES (?,?,?,?,?,?,?)",
+                             (cards.new_id("original"), "module", mod_id, rel, digest, size, cards.utcnow()))
+            record_idempotent(conn, key, {"module_id": mod_id}, commit=False)
+        return RedirectResponse(f"/modules/{mod_id}", status_code=303)
 
     @app.get("/modules/{mod_id}", response_class=HTMLResponse)
     def module_detail(mod_id: str, edit: bool = False):
         conn = db()
         try:
-            if mod_id == modules_mod.SAMPLE_MODULE_ID:
+            if not private and mod_id == modules_mod.SAMPLE_MODULE_ID:
                 sample_path = EXAMPLES_DIR / "soundsea_module_sample.json"
                 if sample_path.is_file():
                     modules_mod.ensure_sample_module(
@@ -1395,7 +1793,11 @@ def create_app(settings: Settings) -> FastAPI:
         conn = db()
         try:
             try:
-                modules_mod.save_module_asset(conn, settings.assets_dir, mod_id, kind, data)
+                creating = kind == "custom"
+                if creating:
+                    kind = "custom:" + str(form.get("title", "")).strip()
+                modules_mod.save_module_asset(conn, settings.assets_dir, mod_id, kind, data,
+                                              create_only=creating)
             except LookupError as exc:
                 raise HTTPException(404, str(exc))
             except ValueError as exc:
@@ -1408,6 +1810,8 @@ def create_app(settings: Settings) -> FastAPI:
     def module_asset_delete(mod_id: str, asset_id: str, request: Request):
         conn = db()
         try:
+            if mod_id == modules_mod.SAMPLE_MODULE_ID:
+                raise HTTPException(403, "范例模组只读")
             removed = modules_mod.delete_module_asset(
                 conn, settings.assets_dir, mod_id, asset_id
             )
@@ -1419,8 +1823,6 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/modules/{mod_id}/assets/{kind}")
     def module_asset_file(mod_id: str, kind: str):
-        if kind not in ("visual", "cover"):
-            raise HTTPException(404, "模组图片不存在")
         conn = db()
         try:
             asset = modules_mod.list_module_assets(conn, mod_id).get(kind)
@@ -1532,12 +1934,22 @@ def create_app(settings: Settings) -> FastAPI:
                       token_configured=bool(settings.seiyuu_token))
 
     @app.get("/import/seiyuu", response_class=HTMLResponse)
-    def seiyuu_list(q: str = "", star: int | None = None, offset: int = 0):
+    def seiyuu_list(q: str = "", star: str = "", offset: int = Query(0, ge=0), online: bool = False):
+        if star and star not in ("0", "1", "2", "3", "4", "5"):
+            raise HTTPException(400, "星级必须为 0 至 5")
+        star = int(star) if star else None
         client = seiyuu()
         try:
-            result = client.list_characters(q=q, star=star, offset=offset)
+            lookup = None
+            result = client.online_search(q=q, offset=offset) if online and q.strip() else (
+                client.list_characters(q=q, star=star, offset=offset)
+            )
+            if online and q.strip():
+                lookup = secrets.token_hex(16)
+                with closing(db()) as conn:
+                    record_idempotent(conn, f"online-preview:{lookup}", result)
             return render("seiyuu_list.html", active="settings", result=result, q=q,
-                          star=star, offset=offset, error=None)
+                          star=star, offset=offset, error=None, online=online, lookup=lookup)
         except SeiyuuError as exc:
             conn = db()
             try:
@@ -1550,63 +1962,108 @@ def create_app(settings: Settings) -> FastAPI:
                           offset=offset, error=exc, local_snapshots=snaps)
 
     @app.get("/import/seiyuu/{source_id}", response_class=HTMLResponse)
-    def seiyuu_preview(source_id: str):
+    def seiyuu_preview(source_id: str, lookup: str = ""):
         client = seiyuu()
         try:
             detail = client.get_character(source_id)
         except SeiyuuError as exc:
-            return render("seiyuu_preview.html", active="settings", detail=None,
-                          source_id=source_id, error=exc, token=None)
+            detail = None
+            if exc.kind == "notfound" and lookup:
+                with closing(db()) as conn:
+                    online = check_idempotent(conn, f"online-preview:{lookup}") or {}
+                item = next((item for item in online.get("items", []) if str(item.get("id")) == source_id), None)
+                if item:
+                    detail = {"name": item.get("name"), "id": source_id,
+                              "summary": item.get("detail") if isinstance(item.get("detail"), str) else ""}
+            if detail is None:
+                return render("seiyuu_preview.html", active="settings", detail=None,
+                              source_id=source_id, error=exc, token=None)
         token = secrets.token_hex(16)
         conn = db()
         try:
             existing = cards.snapshot_by_source(conn, source_id)
+            previous = json.loads(existing["payload_json"]) if existing else {}
+            changes = [(key, previous.get(key), detail.get(key)) for key in sorted(previous.keys() | detail.keys())
+                       if previous.get(key) != detail.get(key)] if existing else []
             record_idempotent(conn, f"seiyuu-preview:{token}",
-                              {"source_id": source_id, "detail": detail})
+                              {"source_id": source_id, "detail": detail,
+                               "previous": existing["payload_json"] if existing else None})
         finally:
             conn.close()
         return render("seiyuu_preview.html", active="settings", detail=detail,
-                      source_id=source_id, error=None, token=token, existing=existing)
+                      source_id=source_id, error=None, token=token, existing=existing, changes=changes)
 
     @app.post("/import/seiyuu/{source_id}/confirm")
-    def seiyuu_confirm(source_id: str, token: str = Form(...)):
+    def seiyuu_confirm(source_id: str, token: str = Form(...), refresh: bool = Form(False)):
         key = f"seiyuu-import:{token}"
-        conn = db()
-        try:
+        with closing(db()) as conn:
             cached = check_idempotent(conn, key)
-            if cached:
-                return RedirectResponse(f"/cards/{cached['card_id']}", status_code=303)
             existing = cards.snapshot_by_source(conn, source_id)
-            if existing:
-                record_idempotent(conn, key, {"card_id": existing["card_id"], "existing": True})
-                return RedirectResponse(f"/cards/{existing['card_id']}", status_code=303)
+            if cached or (existing and not refresh):
+                card_id = (cached or existing)["card_id"]
+                return RedirectResponse(f"/cards/{card_id}", status_code=303)
             preview = check_idempotent(conn, f"seiyuu-preview:{token}")
             if not preview or preview["source_id"] != source_id:
                 raise HTTPException(400, "确认令牌无效")
-            client = seiyuu()
-            try:
-                client.import_character(source_id)
-                detail = client.get_character(source_id)
-            except SeiyuuError as exc:
-                raise HTTPException(502, str(exc))
-            payload = v3mod.empty_payload()
-            payload["name"] = detail.get("name", "")
-            payload["description"] = detail.get("profile", "") or detail.get("description", "")
-            card_id = cards.create_card(
-                conn, payload.get("name") or "未命名", payload, "seiyuu",
-                payload.get("nickname") or "", f"声优图谱导入（{source_id}）",
-            )
-            avatar_id, status = None, "ok"
+            if refresh and (not existing or existing["payload_json"] != preview.get("previous")):
+                raise HTTPException(409, "快照已变化，请重新预览")
+        client = seiyuu()
+        try:
+            detail = preview["detail"] if refresh else client.import_character(source_id)
+        except SeiyuuError as exc:
+            raise HTTPException(exc.status, str(exc))
+        if detail.get("id") and str(detail["id"]) != source_id:
+            raise HTTPException(502, "图谱返回了不同角色")
+        image = None
+        status = "avatar_notfound"
+        if detail.get("has_image"):
             try:
                 image = client.get_image(source_id)
-                avatar_id = cards.save_asset(conn, settings.assets_dir, card_id,
-                                             image, "image/*", kind="avatar")
-            except SeiyuuError as exc:
-                status = "avatar_wait" if exc.kind == "wait" else f"avatar_{exc.kind}"
-            cards.save_snapshot(conn, card_id, source_id, detail, "v1", avatar_id, status)
-            record_idempotent(conn, key, {"card_id": card_id})
-        finally:
-            conn.close()
+                mime, _ = library_mod.image_type(image)
+            except (SeiyuuError, ValueError) as exc:
+                image = None
+                status = "avatar_" + (exc.kind if isinstance(exc, SeiyuuError) else "invalid")
+                if isinstance(exc, SeiyuuError) and exc.retry_after is not None:
+                    status += f"（{exc.retry_after} 秒后可重新预览）"
+            else:
+                status = "ok"
+        stored_path = None
+        try:
+            with closing(db()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                cached = check_idempotent(conn, key)
+                current = cards.snapshot_by_source(conn, source_id)
+                if cached or (current and not refresh):
+                    card_id = (cached or current)["card_id"]
+                    return RedirectResponse(f"/cards/{card_id}", status_code=303)
+                if refresh and (not current or current["payload_json"] != preview.get("previous")):
+                    raise HTTPException(409, "快照已变化，请重新预览")
+                if current:
+                    card_id = current["card_id"]
+                else:
+                    payload = v3mod.empty_payload()
+                    payload.update(name=detail.get("name") or "未命名",
+                                   description=detail.get("summary") or detail.get("profile") or "")
+                    card_id = cards.create_card(conn, payload["name"], payload, "seiyuu",
+                                               change_note="声优图谱导入", commit=False)
+                avatar_id = current["avatar_asset_id"] if current else None
+                if image is not None:
+                    kind = "source-avatar" if current else "avatar"
+                    avatar_id = cards.save_asset(conn, settings.assets_dir, card_id, image, mime,
+                                                 kind=kind, commit=False)
+                    stored_path = settings.assets_dir / cards.get_asset(conn, avatar_id)["rel_path"]
+                if current:
+                    conn.execute(
+                        "UPDATE seiyuu_snapshots SET imported_at=?,payload_json=?,avatar_asset_id=?,source_status=? "
+                        "WHERE card_id=?", (cards.utcnow(), json.dumps(detail, ensure_ascii=False), avatar_id, status, card_id),
+                    )
+                else:
+                    cards.save_snapshot(conn, card_id, source_id, detail, "v1", avatar_id, status, commit=False)
+                record_idempotent(conn, key, {"card_id": card_id}, commit=False)
+        except BaseException:
+            if stored_path:
+                stored_path.unlink(missing_ok=True)
+            raise
         return RedirectResponse(f"/cards/{card_id}", status_code=303)
 
     return app

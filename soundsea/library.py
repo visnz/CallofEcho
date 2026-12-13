@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -24,6 +26,8 @@ APPEARANCE_CATEGORIES = {
 }
 APPEARANCE_MEDIA_TYPES = {
     "turnaround": "三视图",
+    "four_view": "四视图",
+    "multi_view": "其他多视图",
     "illustration": "插画",
     "detail": "局部特写",
     "board": "参考拼图",
@@ -39,6 +43,105 @@ IMAGE_FORMATS = {
     "GIF": ("image/gif", "gif"),
     "BMP": ("image/bmp", "bmp"),
 }
+
+
+APPEARANCE_SPEC = "soundsea_appearance"
+
+
+def appearance_sample() -> dict:
+    """范例只含虚构素材。导出时不携带本地库信息。"""
+    return {
+        "spec": APPEARANCE_SPEC, "schema_version": "1.0",
+        "_instructions": [
+            "你是外观设计与资料整理助手。先根据用户需求生成或编辑主图，再检查实际成图，另附一份填好的 UTF-8 JSON 文件。每张主图独立一份。仅整理现有图片时不要重新生图。",
+            "先确认参考图各自的作用。以用户指定的内容、模板视角、姿态、比例和保留范围为准，不要照搬本例的服饰和构图。多视图保持同一设计、左右方位与配件数量一致。",
+            "返回一个完整 JSON 对象。保留 spec 和 schema_version，替换全部示例值，删除下划线开头的说明。输出前检查 JSON 能否解析。不要放 Markdown、注释、尾逗号、图片编码、本机路径、私密开关或站内编号，也不要回填生图提示词。",
+            "title 必填，中文短名，最多 120 字。category 和 media_type 使用下方字典的英文键，无法判断留空。tags 是最多 20 个检索词，每项不超过 40 字，不含逗号。notes 为 2000 字内的简短描述，说明造型特征和用途。",
+            "sources 按作用填参考文件名，不知道文件名留空。pose 和 views 描述实际姿态、视角与版面。没有素体时姿态留空。使用穿着者自身左右，画面方位需注明。",
+            "observed 只填参考图确实可见的细节。reconstructed 单列推测、遮挡补全和主动改动。render_details 记录最终成图可核查的结果。未知用 null，只有确定不存在才填 false。",
+            "suggested_materials 每行依次是部位、建议材质、近似 sRGB 色号。不要把建议当作实测。按需增加专用字段，不适用的对象或数组留空。",
+        ],
+        "_categories": APPEARANCE_CATEGORIES, "_media_types": APPEARANCE_MEDIA_TYPES,
+        "title": "雾蓝短斗篷与月牙扣", "category": "clothing", "media_type": "four_view",
+        "tags": ["斗篷", "月牙扣", "滚边"],
+        "notes": "雾蓝短斗篷，白色窄滚边，领口用一枚月牙扣固定。用于建模时核对前后长度。",
+        "sources": {"outfit": "cape.png", "template": "mannequin.png"},
+        "pose": "灰模自然站姿 A Pose", "views": ["正面", "左侧面", "背面", "斜俯视"],
+        "observed": {"cape": ["圆领", "雾蓝面料", "白色滚边"]},
+        "reconstructed": {"back": "原图未展示背面，补为无接缝的弧形下摆。"},
+        "render_details": {"front_clasps": 1},
+        "suggested_materials": [["斗篷", "哑光毛呢", "#A6C7DB"]],
+    }
+
+
+def appearance_export(item: dict) -> dict:
+    return {
+        "spec": APPEARANCE_SPEC, "schema_version": "1.0",
+        "title": item["title"], "category": item["category"], "media_type": item["media_type"],
+        "tags": item["tags"], "notes": item["notes"], **json.loads(item["metadata_json"]),
+    }
+
+
+def parse_metadata(text: str) -> dict:
+    if len(text.encode("utf-8", errors="surrogatepass")) > 1024 * 1024:
+        raise ValueError("元数据 JSON 不能超过 1 MiB")
+    text = text.lstrip("\ufeff").strip()
+    if text.startswith("```") and text.endswith("```"):
+        text = text.partition("\n")[2][:-3].strip()
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"JSON 第 {exc.lineno} 行第 {exc.colno} 列无法解析，请检查引号、逗号或内容是否截断") from exc
+    if not isinstance(obj, dict) or not obj:
+        raise ValueError("请提供一个非空 JSON 对象")
+    json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return obj
+
+
+def appearance_fields(text: str, existing: dict | None = None) -> dict:
+    """站内主键与私密状态只由本站判断，外部 asset_id 仅作为原始元数据。"""
+    obj = parse_metadata(text)
+    if obj.get("spec", APPEARANCE_SPEC) != APPEARANCE_SPEC or str(obj.get("schema_version", "1.0")) != "1.0":
+        raise ValueError("需要 soundsea_appearance 1.0 或不含 spec 的外观 JSON")
+    if "_instructions" in obj and obj.get("title") == appearance_sample()["title"]:
+        raise ValueError("这是未回填的范例，请先让 AI 替换示例内容")
+    old = existing or {}
+    title = obj.get("title", old.get("title", ""))
+    notes = obj.get("notes", old.get("notes", ""))
+    tags = obj.get("tags", old.get("tags", []))
+    if not isinstance(title, str) or not title.strip() or not isinstance(notes, str):
+        raise ValueError("请填写 title 名称，notes 应为文本")
+    if not isinstance(tags, list) or not all(isinstance(tag, str) and "," not in tag and "，" not in tag for tag in tags):
+        raise ValueError("tags 应为字符串数组，每个词单独一项")
+
+    def choice(key, options, fallback):
+        value = obj.get(key, fallback)
+        if not isinstance(value, str):
+            raise ValueError(f"{key} 应为文本")
+        value = next((k for k, label in options.items() if label == value), value)
+        if value and value not in options:
+            raise ValueError(f"{key} 不支持「{value}」，请使用范例中的选项")
+        return value
+
+    views = obj.get("views")
+    medium = old.get("media_type", "")
+    if isinstance(views, list) and len(views) >= 3:
+        medium = {3: "turnaround", 4: "four_view"}.get(len(views), "multi_view")
+    category = old.get("category", "")
+    if isinstance(obj.get("observed"), dict) and any(
+        key in obj["observed"] for key in ("dress", "outfit", "clothing", "skirt", "socks")
+    ):
+        category = "clothing"
+    reserved = {"spec", "schema_version", "title", "category", "media_type", "tags", "notes",
+                "is_private", "private", "_instructions", "_categories", "_media_types"}
+    extra = {k: v for k, v in obj.items() if k not in reserved}
+    _title(title)
+    parse_tags(",".join(tags))
+    if len(notes.strip()) > 2000:
+        raise ValueError("notes 不能超过 2000 字")
+    return dict(title=title, notes=notes, tags=",".join(tags), metadata=extra,
+                category=choice("category", APPEARANCE_CATEGORIES, category),
+                media_type=choice("media_type", APPEARANCE_MEDIA_TYPES, medium))
 
 
 def parse_tags(raw: str) -> list[str]:
@@ -138,8 +241,12 @@ def save_appearance(
     category: str, media_type: str, is_private: bool, data: bytes | None,
     source_images: list[bytes], asset_id: str | None = None,
     remove_sources: tuple[str, ...] = (),
+    metadata: dict | None = None,
+    rating: int | None = None,
 ) -> str:
     title = _title(title)
+    if rating is not None and not 0 <= rating <= 5:
+        raise ValueError("评级需要是 0 到 5 星")
     notes = notes.strip()
     if len(notes) > 2000:
         raise ValueError("描述不能超过 2000 个字符")
@@ -201,6 +308,13 @@ def save_appearance(
             "media_type=excluded.media_type, is_private=excluded.is_private",
             (asset_id, category, media_type, is_private),
         )
+        if rating is not None:
+            conn.execute("UPDATE appearance_details SET rating=? WHERE asset_id=?", (rating, asset_id))
+        if metadata is not None:
+            extras = json.loads(existing["metadata_json"]) if existing else {}
+            extras.update(metadata)
+            conn.execute("UPDATE appearance_details SET metadata_json=? WHERE asset_id=?",
+                         (json.dumps(extras, ensure_ascii=False, allow_nan=False), asset_id))
         for source in current_sources:
             if source["source_id"] in remove_sources:
                 conn.execute("DELETE FROM appearance_source_images WHERE source_id=?", (source["source_id"],))
@@ -230,7 +344,7 @@ def save_appearance(
 
 _DETAIL_FIELDS = (
     "COALESCE(d.category, '') AS category, COALESCE(d.media_type, '') AS media_type, "
-    "COALESCE(d.is_private, 0) AS is_private"
+    "COALESCE(d.is_private, 0) AS is_private, COALESCE(d.rating, 0) AS rating"
 )
 
 
@@ -239,11 +353,13 @@ def list_items(
     collection: str,
     page: int = 1,
     q: str = "",
-    tag: str = "",
+    tags: Sequence[str] = (),
     *,
     category: str = "",
     media_type: str = "",
+    rating: int | None = None,
     hide_private: bool = False,
+    match_all_tags: bool = False,
 ) -> dict:
     page = max(1, page)
     where = ["a.collection=?"]
@@ -251,22 +367,28 @@ def list_items(
     if q.strip():
         needle = f"%{q.strip()}%"
         where.append(
-            "(a.title LIKE ? OR a.notes LIKE ? OR EXISTS ("
+            "(a.title LIKE ? OR a.notes LIKE ? OR d.metadata_json LIKE ? OR EXISTS ("
             "SELECT 1 FROM library_asset_tags t WHERE t.asset_id=a.asset_id AND t.tag LIKE ?))"
         )
-        params.extend((needle, needle, needle))
-    if tag.strip():
-        where.append(
-            "EXISTS (SELECT 1 FROM library_asset_tags t "
-            "WHERE t.asset_id=a.asset_id AND t.tag=?)"
-        )
-        params.append(tag.strip())
+        params.extend((needle, needle, needle, needle))
+    if tags:
+        marks = ",".join("?" for _ in tags)
+        matching = f"FROM library_asset_tags t WHERE t.asset_id=a.asset_id AND t.tag IN ({marks})"
+        params.extend(tags)
+        if match_all_tags:
+            where.append(f"(SELECT COUNT(*) {matching})=?")
+            params.append(len(tags))
+        else:
+            where.append(f"EXISTS (SELECT 1 {matching})")
     if category:
         where.append("COALESCE(d.category, '')=?")
         params.append("" if category == "uncategorized" else category)
     if media_type:
         where.append("d.media_type=?")
         params.append(media_type)
+    if rating is not None:
+        where.append("COALESCE(d.rating, 0)=?")
+        params.append(rating)
     if hide_private:
         where.append("COALESCE(d.is_private, 0)=0")
     clause = " AND ".join(where)
@@ -314,7 +436,7 @@ def get_item(conn: sqlite3.Connection, asset_id: str) -> dict | None:
 
 def get_appearance(conn: sqlite3.Connection, asset_id: str) -> dict | None:
     row = conn.execute(
-        f"SELECT a.*, {_DETAIL_FIELDS} FROM library_assets a "
+        f"SELECT a.*, {_DETAIL_FIELDS}, COALESCE(d.metadata_json, '{{}}') AS metadata_json FROM library_assets a "
         "LEFT JOIN appearance_details d ON d.asset_id=a.asset_id "
         "WHERE a.asset_id=? AND a.collection='appearance'", (asset_id,),
     ).fetchone()
@@ -322,7 +444,7 @@ def get_appearance(conn: sqlite3.Connection, asset_id: str) -> dict | None:
         return None
     item = dict(row)
     item["tags"] = [row["tag"] for row in conn.execute(
-        "SELECT tag FROM library_asset_tags WHERE asset_id=? ORDER BY tag", (asset_id,),
+        "SELECT tag FROM library_asset_tags WHERE asset_id=? ORDER BY rowid", (asset_id,),
     )]
     item["sources"] = [dict(row) for row in conn.execute(
         "SELECT * FROM appearance_source_images WHERE asset_id=? ORDER BY position", (asset_id,),
@@ -366,16 +488,52 @@ def card_appearance(conn: sqlite3.Connection, card_id: str, *, hide_private: boo
     )]
 
 
-def list_tags(conn: sqlite3.Connection, collection: str) -> list[str]:
+def list_tags(conn: sqlite3.Connection, collection: str, *, include_private: bool = True) -> list[str]:
     return [
         row["tag"]
         for row in conn.execute(
             "SELECT DISTINCT t.tag FROM library_asset_tags t "
             "JOIN library_assets a ON a.asset_id=t.asset_id "
-            "WHERE a.collection=? ORDER BY t.tag COLLATE NOCASE",
-            (collection,),
+            "LEFT JOIN appearance_details d ON d.asset_id=a.asset_id "
+            "WHERE a.collection=? AND (? OR COALESCE(d.is_private,0)=0) ORDER BY t.tag COLLATE NOCASE",
+            (collection, include_private),
         ).fetchall()
     ]
+
+
+def merge_appearance_tags(conn: sqlite3.Connection, source_tags: list[str], target_tag: str,
+                          *, include_private: bool) -> tuple[str, int]:
+    sources = set(source_tags)
+    if len(sources) < 2:
+        raise ValueError("请至少选择两个要合并的标签")
+    targets = parse_tags(target_tag)
+    if len(targets) != 1 or "," in target_tag or "，" in target_tag:
+        raise ValueError("请填写一个合并后的标签")
+    target = targets[0]
+    marks = ",".join("?" for _ in sources)
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            "SELECT t.asset_id, t.tag FROM library_asset_tags t"
+            " JOIN library_assets a ON a.asset_id=t.asset_id"
+            " LEFT JOIN appearance_details d ON d.asset_id=a.asset_id"
+            f" WHERE a.collection='appearance' AND t.tag IN ({marks})"
+            " AND (? OR COALESCE(d.is_private,0)=0)",
+            [*sources, include_private],
+        ).fetchall()
+        if sources != {row["tag"] for row in rows}:
+            raise ValueError("所选标签已变化，请刷新后重选")
+        replaced = [(row["asset_id"], row["tag"]) for row in rows if row["tag"] != target]
+        affected = {asset_id for asset_id, _ in replaced}
+        conn.executemany("DELETE FROM library_asset_tags WHERE asset_id=? AND tag=?", replaced)
+        conn.executemany(
+            "INSERT INTO library_asset_tags(asset_id, tag) VALUES (?,?) ON CONFLICT DO NOTHING",
+            [(asset_id, target) for asset_id in affected],
+        )
+        now = cards.utcnow()
+        conn.executemany("UPDATE library_assets SET updated_at=? WHERE asset_id=?",
+                         [(now, asset_id) for asset_id in affected])
+    return target, len(affected)
 
 
 def delete_item(conn: sqlite3.Connection, assets_dir: Path, asset_id: str) -> str | None:

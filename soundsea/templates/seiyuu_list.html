@@ -98,11 +98,13 @@
     <button class="btn btn-primary" type="submit">
       <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>查询
     </button>
+    <button class="btn btn-secondary" name="online" value="1">在线搜索</button>
     {% if q or star %}<a class="btn btn-ghost" href="/import/seiyuu">清除</a>{% endif %}
   </form>
 </div>
 
 <div class="panel">
+  {% if online %}<p class="panel-sub">{{ '在线搜索返回了上次保存的结果' if result.stale else '在线搜索结果' }}</p>{% endif %}
   <div class="panel-head">
     <div class="panel-title">
       图谱角色
@@ -120,7 +122,7 @@
           <td><strong>{{ c.name }}</strong></td>
           <td class="muted">{{ (c.profile or c.description or '')[:96] }}{% if (c.profile or c.description or '')|length > 96 %}…{% endif %}</td>
           <td style="text-align:right">
-            <a class="btn btn-secondary btn-sm" href="/import/seiyuu/{{ c.id }}">预览</a>
+            <a class="btn btn-secondary btn-sm" href="/import/seiyuu/{{ c.id }}{% if lookup %}?lookup={{ lookup }}{% endif %}">预览</a>
           </td>
         </tr>
         {% endfor %}

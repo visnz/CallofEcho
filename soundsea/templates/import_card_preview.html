@@ -22,6 +22,7 @@
       {% for key, label in [
         ('name','名字'),('nickname','昵称'),('species','种族'),('identity','身份'),
         ('appearance','外貌'),('background','背景'),('personality','性格'),
+        ('inner_core','精神内核'),('highlight_moments','高光时刻'),
         ('speech_style','说话方式'),('description','人设正文'),('scenario','情境'),
         ('first_mes','开场'),('player_relationship','与玩家初始关系')
       ] %}
@@ -42,6 +43,7 @@
       <p class="panel-sub" style="margin:0">{{ summary.kind }}</p>
     </div>
     <dl class="facts" style="grid-template-columns:1fr">
+      <div class="fact"><dt>入库规则</dt><dd>{{ outcome }}</dd></div>
       <div class="fact"><dt>标签</dt><dd>{{ (payload.tags or [])|length }} 个</dd></div>
       <div class="fact"><dt>备选开场</dt><dd>{{ (payload.alternate_greetings or [])|length }} 段</dd></div>
       <div class="fact"><dt>自定义字段</dt><dd>{{ (payload.custom_fields or [])|length }} 项</dd></div>

@@ -39,12 +39,24 @@
       <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
       <div>
         <strong>这个角色已经导入过</strong>
-        <p>确认后会打开既有卡片，不会重复建卡。</p>
+        <p>可打开既有卡片，或确认更新图谱快照。</p>
       </div>
     </div>
     {% endif %}
 
-    {% set bio = detail.profile or detail.description %}
+    {% if changes %}
+    <details>
+      <summary>查看快照差异（{{ changes|length }} 项）</summary>
+      {% for key, before, after in changes %}
+      <h3>{{ key }}</h3>
+      <div class="form-grid">
+        <div><b>已有</b><pre style="white-space:pre-wrap">{{ before | tojson(indent=2) }}</pre></div>
+        <div><b>来源</b><pre style="white-space:pre-wrap">{{ after | tojson(indent=2) }}</pre></div>
+      </div>
+      {% endfor %}
+    </details>
+    {% endif %}
+    {% set bio = detail.summary or detail.profile or detail.description %}
     {% if bio %}
     <div class="prose">{{ bio }}</div>
     {% else %}
@@ -69,6 +81,7 @@
         <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
         {{ '打开既有卡片' if existing else '明确确认，保存本地快照' }}
       </button>
+      {% if existing %}<button class="btn btn-secondary btn-block" name="refresh" value="true">确认更新快照</button>{% endif %}
     </form>
     <a class="btn btn-secondary btn-block" href="/import/seiyuu">取消</a>
     <p class="panel-sub" style="margin:0">确认令牌一次性使用，重复提交不会产生第二张卡。</p>

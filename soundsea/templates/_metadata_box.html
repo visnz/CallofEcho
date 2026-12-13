@@ -1,0 +1,14 @@
+{% macro metadata_box(id='', collection='appearance', title='外观') %}
+<div class="look-json" data-look-id="{{ id }}" data-metadata-collection="{{ collection }}">
+  <div class="slot-bar">
+    <b>{{ title }} JSON</b>
+    <div class="btn-row">
+      {% if id %}<button type="button" class="btn btn-ghost btn-sm" data-load-json>读取当前 JSON</button>{% endif %}
+      <button type="button" class="btn btn-ghost btn-sm" data-paste-json>粘贴</button>
+      <label class="btn btn-secondary btn-sm">选择文件<input type="file" hidden accept=".json,application/json" data-json-file></label>
+    </div>
+  </div>
+  <textarea name="metadata" rows="6" aria-label="{{ title }} JSON" spellcheck="false" placeholder="粘贴 AI 回填的 JSON，或把 .json 文件拖到这里。{% if id %}同名字段会更新，未提供的扩展字段会保留。{% elif collection == "appearance" %}&#10;&#10;也可以只填一行&#10;{&quot;title&quot;: &quot;雾蓝短斗篷&quot;}{% endif %}" {% if not id %}required{% endif %}></textarea>
+  <small class="look-preview" aria-live="polite"></small>
+</div>
+{% endmacro %}

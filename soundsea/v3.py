@@ -20,7 +20,7 @@ V3_SPEC_VERSION = "3.0"
 CORE_TEXT = [
     "name", "nickname", "species", "gender", "identity", "age",
     "birthday",
-    "appearance", "background", "personality", "speech_style",
+    "appearance", "background", "personality", "inner_core", "highlight_moments", "speech_style",
     "description", "scenario", "first_mes", "mes_example",
     "player_relationship", "player_address", "player_calls_character",
     "intimacy_response", "behavior_response",
@@ -40,7 +40,7 @@ V3_FIELDS = [
 # 通用字段 → extensions.garden 的映射（V3 导出时重建）
 GARDEN_KEYS = [
     "identity", "species", "gender", "appearance", "background",
-    "birthday",
+    "birthday", "inner_core", "highlight_moments",
     "speech_style", "player_relationship", "player_address",
     "player_calls_character", "intimacy_response", "behavior_response",
     "custom_fields", "life_form",
@@ -86,6 +86,16 @@ SAMPLE_TEXT = {
         "性格写稳定的行为倾向：怎么待人、遇事怎么反应、在意什么、害怕什么，也可以写反差和小毛病。\n"
         "尽量写成可观察的行为，少用「温柔」「冷酷」这类单个形容词。\n"
         "示例：慢热、观察力强，嘴上不说，会把别人随口提过的事记很久。"
+    ),
+    "inner_core": (
+        "写角色最看重的信念、驱动她做选择的欲望，以及这些信念彼此冲突时她如何取舍。\n"
+        "比如，她相信陪伴意味着给彼此留下选择的余地。越害怕失去对方，越坚持让对方自己决定去留。"
+    ),
+    "highlight_moments": (
+        "选能体现人物特质或变化的代表性场景。分段记录发生了什么、角色做了什么决定，以及为什么这个瞬间重要。"
+        "原作角色可注明出处、集数或章节。\n"
+        "比如，风暴夜的书店里，她把唯一的手电筒交给要离开的人，自己摸黑守到天亮。"
+        "这是她第一次用行动接受对方的选择。"
     ),
     "speech_style": (
         "说话方式写语气、语速、口癖、用词习惯，以及情绪变化时说话会怎么变。\n"
@@ -192,7 +202,7 @@ def validate_card(card: dict, *, require_name: bool = True,
     - 未知键必须点名，不允许静默丢弃或塞进别处；
     - name 缺失视为必填键缺失（导入时），编辑器保存可放宽；
     - 文本字段必须是字符串，对象/数组写进文本字段要报类型不匹配；
-    - custom_fields 超过 12 项、缺 label/value 要明确报错；
+    - custom_fields 缺 label/value 要明确报错；
     - character_book.entries 缺 keys/content 要明确报错。
     """
     errors: list[str] = []
@@ -212,8 +222,6 @@ def validate_card(card: dict, *, require_name: bool = True,
             errors.append(f"字段类型不匹配：{key} 期望数组，实际是{_type_name(card[key])}")
     cf = card.get("custom_fields")
     if isinstance(cf, list):
-        if len(cf) > 12:
-            errors.append(f"custom_fields 超过 12 项（实际 {len(cf)} 项），超出部分不会被保存")
         for i, f in enumerate(cf):
             if not isinstance(f, dict) or not isinstance(f.get("label"), str) \
                     or not isinstance(f.get("value"), str):
@@ -345,7 +353,7 @@ D. 二手创作：AI 角色站、角色扮演站和同人创作只用于了解�
 
 输出资料包，包含基本资料及确认状态、外貌、由具体行为支撑的性格与动机、关键经历、人物关系、经典场景、评价光谱、冲突和未确认项、来源清单。避免只写剧情摘要或形容词。
 
-【字段边界】判断标准是「这一栏里每句话是不是只属于这一栏」。identity 只写身份标签；age 只写年龄或生命阶段；birthday 写生日；appearance 只写看得见的外貌和穿着；background 写经历和成长环境；personality 写有行为依据的稳定倾向；speech_style 写语气、语速、口癖和说话示例；description 是整体印象与世界观位置的兜底总述；scenario 只写故事开始时的时间、地点、在场者和刚发生的事；player_relationship 只写角色与 {{user}} 的关系及共同经历；creator_notes 写资料来源、时间线、口径冲突、使用建议和资料空白；custom_fields 只放没有专门字段承载且不与其他栏重复的资料项，例如星座或血型。每项信息只写一次。
+【字段边界】判断标准是「这一栏里每句话是不是只属于这一栏」。identity 只写身份标签；age 只写年龄或生命阶段；birthday 写生日；appearance 只写看得见的外貌和穿着；background 写经历和成长环境；personality 写有行为依据的稳定倾向；inner_core 写核心信念、驱动力和内在矛盾；highlight_moments 写有出处的代表性场景、角色选择及其意义；speech_style 写语气、语速、口癖和说话示例；description 是整体印象与世界观位置的兜底总述；scenario 只写故事开始时的时间、地点、在场者和刚发生的事；player_relationship 只写角色与 {{user}} 的关系及共同经历；creator_notes 写资料来源、时间线、口径冲突、使用建议和资料空白；custom_fields 只放没有专门字段承载且不与其他栏重复的资料项，例如星座或血型。每项信息只写一次。
 
 最容易越界的四种写法：身份栏写成人物小传；外貌栏混入人气评价或性格；情境栏塞入时间线与自由度说明；关系栏写角色尚未表达的内心变化。写完自查：身份栏删掉所有形容词后还剩什么？外貌栏有没有看不见的东西？说明性文字是不是都进了创作者备注？
 
@@ -359,7 +367,7 @@ def scaffold() -> dict:
         "spec_version": SPEC_VERSION,
         "_instructions": (
             "把本文件连同角色资料发给 AI，请它把信息提炼填写到 card 下对应字段；"
-            "填不出的字段留空字符串或空数组；自定义字段（custom_fields）最多 12 项。"
+            "填不出的字段留空字符串或空数组；自定义字段（custom_fields）按需添加，每项包含 label 和 value。"
             + _FRAME_FORMAT_RULE
         ),
         "card": {k: ("" if k in CORE_TEXT else []) for k in CORE_TEXT + CORE_LIST}
@@ -385,7 +393,7 @@ def sample_framework(love_example: dict | None = None) -> dict:
             "资料里没有的字段留空字符串或空数组，不要保留说明文字。"
             "顶层 research_instructions 是资料搜集提示，请先执行并保留该字段原文；把来源和依据整理进 card.creator_notes。"
             "intimacy_response 和「能增加亲密感的行为」内含恋爱互动参考，请按角色资料和性格挑选、改写，不要把所有示例都当作角色事实保留。"
-            "tags、alternate_greetings、custom_fields（最多 12 项，每项 label + value）、"
+            "tags、alternate_greetings、custom_fields（按需添加，每项 label + value）、"
             "character_book、life_form 同理。"
             + _FRAME_FORMAT_RULE
         ),
@@ -429,6 +437,8 @@ FREEFORM_FIELD_MAP = {
     "appearance": "appearance", "外貌": "appearance", "外观": "appearance",
     "background": "background", "背景": "background",
     "personality": "personality", "性格": "personality",
+    "inner_core": "inner_core", "精神内核": "inner_core",
+    "highlight_moments": "highlight_moments", "高光时刻": "highlight_moments",
     "speech": "speech_style", "speech_style": "speech_style",
     "说话方式": "speech_style", "口吻": "speech_style",
     "description": "description", "人设": "description", "简介": "description",
@@ -529,10 +539,6 @@ def parse_freeform(raw: dict) -> dict:
             payload[field] = f"{payload[field]}\n{text}" if payload[field] else text
         else:
             customs.append({"label": FREEFORM_LABELS.get(key, key), "value": text})
-    if len(customs) > 12:
-        raise ValueError(
-            f"映射后有 {len(customs)} 个无法归类的节（{ '、'.join(c['label'] for c in customs) }），"
-            "超过自定义字段 12 个上限，请先在源文件里合并相近的节")
     payload["custom_fields"] = customs
     if meta:
         payload["extensions"]["soundsea"] = {"version": "1.0", "freeform_meta": meta}
@@ -570,6 +576,8 @@ def render_markdown(payload: dict, card_id: str, entries: list[dict]) -> str:
         ("外貌", payload.get("appearance")),
         ("背景", payload.get("background")),
         ("性格", payload.get("personality")),
+        ("精神内核", payload.get("inner_core")),
+        ("高光时刻", payload.get("highlight_moments")),
         ("说话方式", payload.get("speech_style")),
         ("情境", payload.get("scenario")),
         ("开场", payload.get("first_mes")),

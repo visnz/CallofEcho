@@ -1,0 +1,22 @@
+  <dialog id="upload-dialog" class="upload-dialog" tabindex="-1">
+    <form method="post" action="{% if module is defined %}/modules/{{ module.module_id }}/assets/custom/upload{% else %}/cards/{{ card.card_id }}/gallery{% endif %}"
+          enctype="multipart/form-data" id="upload-form">
+      <div class="gslot-head">
+        <strong id="upload-title">上传图片</strong>
+        <button class="gslot-del" type="button" data-close-upload
+                style="position:static;opacity:1" title="关闭">×</button>
+      </div>
+      <input type="hidden" name="slot" id="upload-slot" value="custom">
+      <p class="muted" id="upload-hint" style="margin:.2rem 0 0"></p>
+      <input type="text" name="title" id="upload-name" placeholder="图片标题（自定义图片）"
+             style="margin-top:8px" hidden>
+      <label class="paste-zone" id="paste-zone" for="upload-file">
+        <strong>点击选择图片、拖拽图片到这里，或 Ctrl+V 粘贴</strong>
+        <span class="muted" id="paste-status"></span>
+      </label>
+      <input type="file" name="file" id="upload-file" accept="image/*" required hidden>
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" type="submit">上传</button>
+      </div>
+    </form>
+  </dialog>

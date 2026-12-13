@@ -1,4 +1,4 @@
--- 声海回廊数据模型 data_version = 6
+-- 声海回廊基础数据模型
 -- 设计稿: docs/design-v1.md §3
 
 CREATE TABLE meta (
@@ -15,6 +15,7 @@ CREATE TABLE cards (
   pinned           INTEGER NOT NULL DEFAULT 0, -- 置顶
   group_name       TEXT,                        -- 分组
   is_private       INTEGER NOT NULL DEFAULT 0 CHECK (is_private IN (0, 1)),
+  family_deleted   INTEGER NOT NULL DEFAULT 0 CHECK (family_deleted IN (0, 1)),
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL,
   deleted_at       TEXT                          -- 回收站标记
@@ -131,7 +132,7 @@ CREATE TABLE module_revisions (
 CREATE TABLE module_assets (
   asset_id   TEXT PRIMARY KEY,
   module_id  TEXT NOT NULL REFERENCES modules(module_id) ON DELETE CASCADE,
-  kind       TEXT NOT NULL CHECK (kind IN ('visual', 'cover')),
+  kind       TEXT NOT NULL CHECK (kind IN ('visual', 'cover') OR kind GLOB 'custom:?*'),
   mime       TEXT NOT NULL,
   bytes      INTEGER NOT NULL,
   sha256     TEXT NOT NULL,

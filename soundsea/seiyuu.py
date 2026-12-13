@@ -1,74 +1,71 @@
-"""声优图谱 API v1 客户端与错误降级（design-v1 §1/§2）。
-
-错误分类：401→auth（检查口令），404→notfound（接口停用或角色不存在），
-502→upstream（保留数据可重试），503→wait（图片等待，遵循 Retry-After）。
-"""
-from __future__ import annotations
-
+"""Server-side SeiyuuGraph integration v1 client."""
+from urllib.parse import quote
 import httpx
 
 
 class SeiyuuError(Exception):
-    def __init__(self, kind: str, message: str, retry_after: int | None = None):
+    def __init__(self, kind, message, retry_after=None, status=502):
         super().__init__(message)
-        self.kind = kind            # auth / notfound / upstream / wait / offline / disabled
+        self.kind = kind
         self.retry_after = retry_after
+        self.status = status
 
 
 class SeiyuuClient:
-    def __init__(self, base_url: str, token: str, timeout: float = 10.0):
+    def __init__(self, base_url: str, token: str, timeout: float = 5.0):
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self.timeout = timeout
 
-    def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
-
-    def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
+    def _request(self, method, path, **kwargs):
         if not self.token:
-            raise SeiyuuError("disabled", "对接未启用：未配置 SEIYUU_TOKEN")
+            raise SeiyuuError("disabled", "图谱对接未启用", status=503)
         try:
-            resp = httpx.request(
-                method, self.base_url + path, headers=self._headers(),
-                timeout=10.0, **kwargs,
-            )
+            response = httpx.request(method, self.base_url + path, timeout=self.timeout,
+                                     headers={"Authorization": f"Bearer {self.token}"},
+                                     follow_redirects=False, trust_env=False, **kwargs)
         except httpx.HTTPError as exc:
-            raise SeiyuuError("offline", f"图谱不可达: {exc}") from exc
-        if resp.status_code == 401:
-            raise SeiyuuError("auth", "认证失败（401）：请检查对接口令")
-        if resp.status_code == 404:
-            raise SeiyuuError("notfound", "资源不存在（404）：接口停用或角色不存在")
-        if resp.status_code == 502:
-            raise SeiyuuError("upstream", "上游暂时失败（502）：已有数据保留，可重试")
-        if resp.status_code == 503:
-            retry = resp.headers.get("Retry-After")
-            raise SeiyuuError(
-                "wait", "图片等待（503）", int(retry) if retry and retry.isdigit() else None
-            )
-        resp.raise_for_status()
-        return resp
+            raise SeiyuuError("offline", "图谱暂时不可达") from exc
+        status = response.status_code
+        if status == 401:
+            raise SeiyuuError("auth", "图谱认证失败，请检查服务端口令", status=401)
+        if status == 404:
+            message = "图谱接口未启用" if path in ("/health", "/characters") else "角色或图片不可用"
+            raise SeiyuuError("notfound", message, status=404)
+        if status == 503 and path.endswith("/image"):
+            retry = response.headers.get("Retry-After", "")
+            raise SeiyuuError("wait", "图谱图片等待中", int(retry) if retry.isdecimal() else None, 503)
+        if not response.is_success:
+            raise SeiyuuError("upstream", "图谱暂时无法返回资料")
+        return response
 
-    def health(self) -> dict:
-        return self._request("GET", "/health").json()
+    def _json(self, method, path, **kwargs):
+        response = self._request(method, path, **kwargs)
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise SeiyuuError("upstream", "图谱返回了不可读的响应") from exc
+        if not isinstance(data, dict):
+            raise SeiyuuError("upstream", "图谱返回了不可读的响应")
+        return data
 
-    def list_characters(self, q: str = "", star: int | None = None,
-                        offset: int = 0, limit: int = 20) -> dict:
-        params: dict = {"offset": offset, "limit": limit}
-        if q:
-            params["q"] = q
+    def health(self):
+        return self._json("GET", "/health")
+
+    def list_characters(self, q="", star=None, offset=0, limit=20):
+        params = {"offset": offset, "limit": limit, "q": q}
         if star is not None:
-            params["star"] = star
-        return self._request("GET", "/characters", params=params).json()
+            params["min_stars"] = star
+        return self._json("GET", "/characters", params=params)
 
-    def get_character(self, character_id: str) -> dict:
-        return self._request("GET", f"/characters/{character_id}").json()
+    def get_character(self, character_id):
+        return self._json("GET", f"/characters/{quote(character_id, safe='')}")
 
-    def online_search(self, q: str, offset: int = 0, limit: int = 20) -> dict:
-        return self._request(
-            "GET", "/online/characters", params={"q": q, "offset": offset, "limit": limit}
-        ).json()
+    def online_search(self, q, offset=0, limit=20):
+        return self._json("GET", "/online/characters", params={"q": q, "offset": offset, "limit": limit})
 
-    def import_character(self, character_id: str) -> dict:
-        return self._request("POST", f"/characters/{character_id}/import").json()
+    def import_character(self, character_id):
+        return self._json("POST", f"/characters/{quote(character_id, safe='')}/import", json={})
 
-    def get_image(self, character_id: str) -> bytes:
-        return self._request("GET", f"/characters/{character_id}/image").content
+    def get_image(self, character_id):
+        return self._request("GET", f"/characters/{quote(character_id, safe='')}/image").content

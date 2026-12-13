@@ -13,9 +13,9 @@
 {% if modules %}
 <div class="wall">
   {% for m in modules %}
-  <a class="card-tile{% if m.is_private %} is-private{% endif %}" href="/modules/{{ m.module_id }}">
+  <a class="card-tile module-tile{% if m.is_private %} is-private{% endif %}" href="/modules/{{ m.module_id }}">
     {% if m.is_private %}<span class="tile-private"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
-    {% if m.assets.get('cover') %}<span class="tile-face"><img src="/modules/{{ m.module_id }}/assets/cover" alt=""></span>{% else %}
+    {% if m.assets.get('visual') %}<img class="tile-face" src="/modules/{{ m.module_id }}/assets/visual?v={{ m.assets.visual.asset_id }}" alt="" loading="lazy">{% else %}
     <span class="tile-face tile-face-glyph module-face" aria-hidden="true">
       <svg class="icon" aria-hidden="true"><use href="#i-package"></use></svg>
     </span>

@@ -1,5 +1,52 @@
 {% extends "base.html" %}
+{% from "_metadata_box.html" import metadata_box %}
 {% block title %}{{ collection_name }}库 · 声海回廊{% endblock %}
+{% macro privacy(checked) %}
+<label class="privacy-switch" title="私密素材默认不在列表中显示">
+  <input type="checkbox" name="is_private" value="1" {% if checked %}checked{% endif %}>
+  <span class="privacy-track" aria-hidden="true"></span><span>私密</span>
+</label>
+{% endmacro %}
+{% macro filter_context(with_query=true, with_tags=false) %}
+  {% if with_query and q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+  {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+  {% if media_type %}<input type="hidden" name="media_type" value="{{ media_type }}">{% endif %}
+  {% if rating is not none %}<input type="hidden" name="rating" value="{{ rating }}">{% endif %}
+  {% if include_private %}<input type="hidden" name="include_private" value="1">{% endif %}
+  {% if with_tags %}
+    {% for value in selected_tags %}<input type="hidden" name="tag" value="{{ value }}">{% endfor %}
+    <input type="hidden" name="tag_match" value="{{ tag_match }}">
+  {% endif %}
+{% endmacro %}
+{% macro rating_field(value) %}
+<fieldset class="appearance-rating-field">
+  <legend>评级</legend>
+  <div class="appearance-rating-options">
+    {% for score in range(6) %}
+    <label class="{{ 'appearance-rating-zero' if score == 0 else 'appearance-rating-star' }}" title="{{ score }} 星">
+      <input type="radio" name="rating" value="{{ score }}" aria-label="{{ score }} 星"{% if score == value %} checked{% endif %}>
+      <span aria-hidden="true">{{ '0 星' if score == 0 else '★' }}</span>
+    </label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}
+{% macro look_traits(item, show_private=false) %}
+<div class="appearance-meta">
+  <span class="appearance-rating-display" role="img" aria-label="{{ item.rating }} 星，共 5 星"><b>{{ '★' * item.rating }}</b>{{ '☆' * (5 - item.rating) }}</span>
+  {% if item.category %}<span>{{ categories.get(item.category, item.category) }}</span>{% endif %}
+  {% if item.media_type %}<span>{{ media_types.get(item.media_type, item.media_type) }}</span>{% endif %}
+  {% if item.sources %}<span>{{ item.sources|length }} 张来源图</span>{% endif %}
+  {% if show_private and item.is_private %}<span>私密</span>{% endif %}
+</div>
+{% endmacro %}
+{% macro source_previews(item) %}
+  {% for source in item.sources %}
+  <button type="button" data-zoom="/appearance-sources/{{ source.source_id }}" data-caption="{{ item.title }} · 参考图 {{ loop.index }}" aria-label="查看参考图 {{ loop.index }}">
+    <img loading="lazy" src="/appearance-sources/{{ source.source_id }}" alt="">
+  </button>
+  {% endfor %}
+{% endmacro %}
 {% block content %}
 {% if collection == 'appearance' %}
 <div class="page-head appearance-heading">
@@ -12,7 +59,11 @@
       </details>
     </h1>
   </div>
-  <span class="count">{{ total }} 项</span>
+  <div class="btn-row">
+    <span class="count">{{ total }} 项</span>
+    <button class="btn btn-ghost btn-sm" data-copy-export="/appearance/sample.json">复制范例 JSON</button>
+    <a class="btn btn-secondary btn-sm" href="/appearance/sample.json">下载范例 JSON</a>
+  </div>
 </div>
 
 <details class="disclosure appearance-upload">
@@ -22,68 +73,25 @@
   </summary>
   <div class="disclosure-body">
     <form method="post" action="/appearance/upload" enctype="multipart/form-data" class="appearance-form">
-      <label class="field">素材名称
-        <input type="text" name="title" maxlength="120" required placeholder="例如：雾蓝短外套搭配">
-      </label>
-      <label class="field">主分类
-        <select name="category">
-          <option value="">暂不分类</option>
-          {% for key, label in categories.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-        </select>
-      </label>
-      <label class="field">素材类型
-        <select name="media_type">
-          <option value="">未指定</option>
-          {% for key, label in media_types.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-        </select>
-      </label>
-      <label class="field appearance-private-option">
-        <input type="checkbox" name="is_private" value="1">
-        <span><b>隐藏素材</b></span>
-        <details class="appearance-info appearance-info-right">
-          <summary aria-label="隐藏素材说明" title="说明"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></summary>
-          <span class="appearance-info-copy">隐藏素材默认不显示，可在右侧筛选栏中切换显示。</span>
-        </details>
-      </label>
-      <label class="field span-2">描述
-        <textarea name="notes" rows="2" maxlength="2000" placeholder="记录想借鉴的轮廓、搭配、气质或设计用途"></textarea>
-      </label>
-      <label class="field span-2">自由标签
-        <input type="text" name="tags" placeholder="逗号分隔，例如：猫耳、发卡、光环">
-      </label>
-      <div class="field span-2">
-        <span class="field-label">主图</span>
-        <input id="appearance-main-file" class="appearance-file-input" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" required data-appearance-file>
-        <label class="appearance-dropzone" for="appearance-main-file" data-appearance-drop data-target="appearance-main-file">
+      {{ metadata_box() }}
+      <div class="look-images">
+        <label class="appearance-dropzone">
           <svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg>
-          <span><b data-file-name>选择或拖入主图，也可以粘贴图片</b></span>
-          <details class="appearance-info appearance-info-right">
-            <summary aria-label="主图说明" title="说明"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></summary>
-            <span class="appearance-info-copy">主图可以是三视图、插画或局部细节图。</span>
-          </details>
+          <span><b>主图</b><small data-file-name>选择、拖入或粘贴成图</small></span>
+          <input id="appearance-main-file" class="appearance-file-input" type="file" name="file" accept="image/*" required data-appearance-file>
         </label>
-      </div>
-      <div class="field span-2">
-        <span class="field-label appearance-label-with-info">来源参考图
-          <details class="appearance-info">
-            <summary aria-label="来源参考图说明" title="说明"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></summary>
-            <span class="appearance-info-copy">可选，最多 6 张，用于保存灵感素材的原始出处或补充参考。</span>
-          </details>
-        </span>
-        <input id="appearance-source-files" class="appearance-file-input" type="file" name="sources" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple data-appearance-sources>
-        <label class="appearance-dropzone source-dropzone" for="appearance-source-files" data-appearance-drop data-target="appearance-source-files">
+        <label class="appearance-dropzone source-dropzone">
           <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
-          <span><b>添加来源图</b><small data-file-name></small></span>
-          <details class="appearance-info appearance-info-right">
-            <summary aria-label="添加来源图说明" title="说明"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></summary>
-            <span class="appearance-info-copy">可选择、拖入或粘贴图片，例如原始截图或绘制参考。</span>
-          </details>
+          <span><b>来源参考图</b><small data-file-name>可选 · 最多 6 张，支持多选、拖放或粘贴</small></span>
+          <input id="appearance-source-files" class="appearance-file-input" type="file" name="sources" accept="image/*" multiple data-appearance-sources>
         </label>
       </div>
-      <div class="form-foot span-2">
-        <button class="btn btn-primary" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>加入外观库</button>
-        <span class="muted" data-appearance-upload-status aria-live="polite"></span>
+      <div class="slot-bar appearance-form-actions span-2">
+        {{ rating_field(0) }}
+        {{ privacy(false) }}
+        <button class="btn btn-primary" type="submit">加入外观库</button>
       </div>
+      <p class="look-error span-2" role="alert" hidden></p>
     </form>
   </div>
 </details>
@@ -109,7 +117,7 @@
           <select name="card_id" required>
             <option value="">选择一张人设卡</option>
             {% for card in character_cards %}
-            <option value="{{ card.card_id }}">{{ card.nickname or card.name }}{% if card.is_private %} · 私密{% endif %}</option>
+            <option value="{{ card.card_id }}">{{ card.nickname or card.name }}{% if card.version_name != '总卡' %} · {{ card.version_name }}{% endif %}{% if card.is_private %} · 私密{% endif %}</option>
             {% endfor %}
           </select>
         </label>
@@ -126,39 +134,119 @@
   <section class="appearance-results" aria-label="外观素材">
     <div class="appearance-results-head">
       <form class="library-search" method="get" action="/appearance">
-        {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
-        {% if media_type %}<input type="hidden" name="media_type" value="{{ media_type }}">{% endif %}
-        {% if include_private %}<input type="hidden" name="include_private" value="1">{% endif %}
+        {{ filter_context(with_query=false, with_tags=true) }}
         <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-        <input type="search" name="q" value="{{ q }}" placeholder="搜名称、描述或标签" aria-label="搜索外观素材">
+        <input type="search" name="q" value="{{ q }}" placeholder="搜名称、标签、描述或元数据" aria-label="搜索外观素材">
         <button class="btn btn-secondary btn-sm" type="submit">搜索</button>
       </form>
       <label class="appearance-sort">素材类型
-        <select data-appearance-type-filter>
+        <select data-appearance-filter="media_type">
           <option value="">全部类型</option>
           {% for key, label in media_types.items() %}
           <option value="{{ key }}" {% if media_type == key %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
       </label>
+      <label class="appearance-sort">评级
+        <select data-appearance-filter="rating">
+          <option value="">全部评级</option>
+          {% for score in range(6) %}
+          <option value="{{ score }}"{% if rating == score %} selected{% endif %}>{{ score }} 星</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% if items %}
+      <div class="appearance-view-switch" role="group" aria-label="卡片视图" data-appearance-views hidden>
+        <button class="btn btn-ghost btn-sm" type="button" data-appearance-view-button="expanded" aria-controls="appearance-grid" aria-pressed="true" title="显示完整卡片">展开</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-appearance-view-button="compact" aria-controls="appearance-grid" aria-pressed="false" title="仅显示大图">收缩</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-appearance-view-button="small" aria-controls="appearance-grid" aria-pressed="false" title="桌面每行六张">小图</button>
+      </div>
+      {% endif %}
     </div>
-    {% if tags %}
-    <div class="library-tags" aria-label="标签">
-      {% if tag %}<a class="chip" href="/appearance?{% if category %}category={{ category|urlencode }}&{% endif %}{% if media_type %}media_type={{ media_type|urlencode }}&{% endif %}q={{ q|urlencode }}">清除标签筛选</a>{% endif %}
-      {% for value in tags %}
-      <a class="chip {% if tag == value %}is-active{% endif %}" href="/appearance?tag={{ value|urlencode }}{% if category %}&category={{ category|urlencode }}{% endif %}{% if q %}&q={{ q|urlencode }}{% endif %}{% if media_type %}&media_type={{ media_type|urlencode }}{% endif %}">{{ value }}</a>
-      {% endfor %}
-    </div>
+    {% if tag_options %}
+    <details class="appearance-tag-panel" data-appearance-tag-panel {% if selected_tags %}open{% endif %}>
+      <summary>
+        <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        <span class="tags-closed-label">展开标签栏</span><span class="tags-open-label">收起标签栏</span>
+        <span class="count">{{ '已筛选 ' ~ (selected_tags|length) ~ ' 个' if selected_tags else (tags|length) ~ ' 个标签' }}</span>
+      </summary>
+      <form method="get" action="/appearance" class="appearance-tag-form" data-appearance-tags>
+        {{ filter_context() }}
+        <div class="appearance-tag-options" role="group" aria-label="选择标签">
+          {% for value in tag_options %}
+          <label class="chip appearance-tag-option">
+            <input type="checkbox" name="tag" value="{{ value }}"{% if value in selected_tags %} checked{% endif %}{% if value in tags %} data-mergeable{% endif %}>
+            <span>{{ value }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="appearance-tag-actions">
+          <label class="appearance-sort">匹配
+            <select name="tag_match">
+              <option value="any"{% if tag_match == 'any' %} selected{% endif %}>任一标签</option>
+              <option value="all"{% if tag_match == 'all' %} selected{% endif %}>全部标签</option>
+            </select>
+          </label>
+          <button class="btn btn-primary btn-sm" type="submit">应用筛选</button>
+          <a class="btn btn-ghost btn-sm" href="{{ browse_url(tags=[], tag_match='any') }}">清除筛选</a>
+          {% if tags|length >= 2 %}
+          <button class="btn btn-secondary btn-sm tag-merge-button" type="button" data-tag-merge-open disabled>合并所选标签</button>
+          {% endif %}
+        </div>
+      </form>
+    </details>
+    {% if tags|length >= 2 %}
+    <dialog class="look-editor appearance-tag-merge" aria-labelledby="appearance-tag-merge-title" data-tag-merge-dialog>
+      <form method="post" action="/appearance/tags/merge">
+        <h2 class="panel-title" id="appearance-tag-merge-title">合并标签</h2>
+        <div class="library-item-tags" data-tag-merge-sources aria-label="待合并标签"></div>
+        <label class="field">合并为
+          <input type="text" name="target_tag" list="appearance-tag-names" maxlength="40" required>
+          <datalist id="appearance-tag-names">{% for value in tags %}<option value="{{ value }}">{% endfor %}</datalist>
+        </label>
+        <p class="hint">所选标签会替换为同一个标签，范围为{{ '全部分类的公开及私密素材' if include_private else '全部分类的公开素材' }}。</p>
+        {{ filter_context(with_tags=true) }}
+        <div data-tag-merge-inputs></div>
+        <div class="btn-row">
+          <button class="btn btn-ghost btn-sm" type="button" data-tag-merge-close>取消</button>
+          <button class="btn btn-primary btn-sm" type="submit">确认合并</button>
+        </div>
+      </form>
+    </dialog>
+    {% endif %}
     {% endif %}
 
-    {% if items %}
-    <div class="appearance-grid">
-      {% for item in items %}
-      <article class="appearance-item{% if item.is_private %} is-private{% endif %}" data-appearance-item="{{ item.asset_id }}" data-item-title="{{ item.title }}">
-        <button class="appearance-image" type="button" data-zoom="/library-assets/{{ item.asset_id }}" data-caption="{{ item.title }}" aria-label="预览 {{ item.title }}">
-          <img src="/library-thumbnails/{{ item.asset_id }}" alt="{{ item.title }}" loading="lazy">
-          {% if item.is_private %}<span class="appearance-private-badge"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>隐藏</span>{% endif %}
+    {% if items or preview_item %}
+    <div class="appearance-grid" id="appearance-grid" data-appearance-view="expanded">
+      {% for item in items + ([preview_item] if preview_item else []) %}
+      <article class="appearance-item{% if item.is_private %} is-private{% endif %}{% if preview_item and item.asset_id == preview_item.asset_id %} appearance-preview-only{% endif %}" data-appearance-item="{{ item.asset_id }}" data-item-title="{{ item.title }}">
+        {% set main_image = '/library-assets/' ~ item.asset_id ~ '?v=' ~ item.sha256 %}
+        <button class="appearance-image" type="button" data-zoom="{{ main_image }}" data-caption="{{ item.title }}" aria-label="预览 {{ item.title }}{% if item.is_private %}（私密）{% endif %}">
+          <img src="/library-thumbnails/{{ item.asset_id }}?v={{ item.sha256 }}" alt="{{ item.title }}" loading="lazy">
+          {% if item.is_private %}<span class="appearance-private-badge"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>私密</span>{% endif %}
         </button>
+        <template data-appearance-preview>
+          <div class="appearance-preview-head">
+            <h2 class="panel-title">{{ item.title }}</h2>
+            <button class="btn btn-primary btn-sm" type="button" data-edit-look>编辑详情</button>
+          </div>
+          {{ look_traits(item, show_private=true) }}
+          {% if item.notes %}<p class="appearance-preview-notes">{{ item.notes }}</p>{% endif %}
+          {% if item.tags %}
+          <section class="appearance-preview-section" aria-label="标签">
+            <h3>标签</h3>
+            <div class="library-item-tags">{% for value in item.tags %}<span class="tag">{{ value }}</span>{% endfor %}</div>
+          </section>
+          {% endif %}
+          {% if item.sources %}
+          <section class="appearance-preview-section" aria-label="参考图">
+            <h3>参考图</h3>
+            <div class="ref-strip">{{ source_previews(item) }}</div>
+            <button class="btn btn-ghost btn-sm" type="button" data-zoom="{{ main_image }}" data-caption="{{ item.title }}">查看主图</button>
+          </section>
+          {% endif %}
+          <a class="btn btn-secondary btn-sm" href="/appearance/{{ item.asset_id }}/export.json">导出 JSON</a>
+        </template>
         <div class="appearance-item-body">
           <div class="appearance-item-title">
             <h3>{{ item.title }}</h3>
@@ -166,22 +254,49 @@
               <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
             </button>
           </div>
-          <div class="appearance-meta">
-            {% if item.category %}<span>{{ categories.get(item.category, item.category) }}</span>{% endif %}
-            {% if item.media_type %}<span>{{ media_types.get(item.media_type, item.media_type) }}</span>{% endif %}
-            {% if item.sources %}<span>{{ item.sources|length }} 张来源图</span>{% endif %}
-          </div>
+          {{ look_traits(item) }}
           {% if item.notes %}<p class="appearance-notes">{{ item.notes }}</p>{% endif %}
-          {% if item.tags %}<div class="library-item-tags">{% for value in item.tags %}<a href="/appearance?tag={{ value|urlencode }}" class="tag">{{ value }}</a>{% endfor %}</div>{% endif %}
-          <details class="appearance-edit">
-            <summary>编辑描述与来源</summary>
+          {% if item.tags %}
+          <details class="appearance-card-tags">
+            <summary>
+              <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+              标签 <span class="count">{{ item.tags|length }}</span>
+            </summary>
+            <div class="library-item-tags">
+              {% for value in item.tags %}
+              <a class="tag{% if value in selected_tags %} is-active{% endif %}" href="{{ browse_url(tags=(selected_tags | reject('equalto', value) | list) if value in selected_tags else selected_tags + [value]) }}">{{ value }}</a>
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
+          <div class="appearance-bottom">
+            <div class="ref-strip">{{ source_previews(item) }}</div>
+            <div class="btn-row">
+              <a class="btn btn-ghost btn-sm" href="/appearance/{{ item.asset_id }}/export.json">导出 JSON</a>
+              <button type="button" class="btn btn-secondary btn-sm" data-edit-look>编辑</button>
+            </div>
+          </div>
+        </div>
+        <dialog class="look-editor" aria-label="编辑外观详情" data-look-editor>
+            <div class="slot-bar"><h2 class="panel-title">编辑外观</h2>
+              <button type="button" class="btn btn-ghost btn-sm" data-copy-export="/appearance/{{ item.asset_id }}/export.json">复制当前 JSON</button>
+              <button type="button" class="btn btn-ghost" data-close-look aria-label="关闭">×</button>
+            </div>
             <form method="post" action="/appearance/{{ item.asset_id }}/edit" enctype="multipart/form-data" class="appearance-edit-form">
+              <details class="look-refill">
+                <summary>回填 JSON</summary>
+                {{ metadata_box(item.asset_id) }}
+              </details>
+              <div class="look-manual">
               <label class="field">素材名称<input name="title" value="{{ item.title }}" maxlength="120" required></label>
               <label class="field">主分类<select name="category"><option value="">暂不分类</option>{% for key, label in categories.items() %}<option value="{{ key }}" {% if item.category == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
               <label class="field">素材类型<select name="media_type"><option value="">未指定</option>{% for key, label in media_types.items() %}<option value="{{ key }}" {% if item.media_type == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
               <label class="field">描述<textarea name="notes" rows="3" maxlength="2000">{{ item.notes }}</textarea></label>
               <label class="field">自由标签<input name="tags" value="{{ item.tags|join(', ') }}" placeholder="逗号分隔"></label>
-              <label class="appearance-private-option"><input type="checkbox" name="is_private" value="1" {% if item.is_private %}checked{% endif %}><span><b>隐藏素材</b></span></label>
+              </div>
+              {{ rating_field(item.rating) }}
+              {{ privacy(item.is_private) }}
+              <p class="look-error" role="alert" hidden></p>
               <span class="field-label">来源参考图</span>
               {% if item.sources %}
               <div class="appearance-source-list">
@@ -203,22 +318,22 @@
               </label>
               <button class="btn btn-primary btn-sm" type="submit">保存修改</button>
             </form>
-          </details>
-        </div>
+        </dialog>
         <form method="post" action="/library-assets/{{ item.asset_id }}/delete" class="library-delete-form" onsubmit="return confirm('删除「{{ item.title }}」？')">
           <button class="icon-button library-delete" type="submit" aria-label="删除 {{ item.title }}" title="删除素材"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg></button>
         </form>
       </article>
       {% endfor %}
     </div>
-    {% else %}
-    <div class="library-empty">{{ '没有符合筛选条件的素材' if total == 0 and (q or tag or category or media_type) else '外观库还是空的。上传一张参考图开始整理角色灵感。' }}</div>
+    {% endif %}
+    {% if not items %}
+    <div class="library-empty">{{ '没有符合筛选条件的素材' if total == 0 and (q or selected_tags or category or media_type or rating is not none) else '外观库还是空的。上传一张参考图开始整理角色灵感。' }}</div>
     {% endif %}
     {% if pages > 1 %}
     <nav class="pagination" aria-label="图库分页">
-      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="/appearance?page={{ page - 1 }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if tag %}&tag={{ tag|urlencode }}{% endif %}{% if category %}&category={{ category|urlencode }}{% endif %}{% if media_type %}&media_type={{ media_type|urlencode }}{% endif %}{% if include_private %}&include_private=1{% endif %}">上一页</a>{% endif %}
+      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ browse_url(page=page - 1) }}">上一页</a>{% endif %}
       <span>第 {{ page }} / {{ pages }} 页</span>
-      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="/appearance?page={{ page + 1 }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if tag %}&tag={{ tag|urlencode }}{% endif %}{% if category %}&category={{ category|urlencode }}{% endif %}{% if media_type %}&media_type={{ media_type|urlencode }}{% endif %}{% if include_private %}&include_private=1{% endif %}">下一页</a>{% endif %}
+      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ browse_url(page=page + 1) }}">下一页</a>{% endif %}
     </nav>
     {% endif %}
   </section>
@@ -226,14 +341,14 @@
   <aside class="appearance-categories" aria-label="主分类">
     <div class="appearance-column-head"><div><span class="eyebrow">Browse</span><h2>分类</h2></div></div>
     <nav class="appearance-category-list">
-      <a class="{% if not category %}is-active{% endif %}" href="/appearance{% if q %}?q={{ q|urlencode }}{% endif %}{% if include_private %}{% if q %}&{% else %}?{% endif %}include_private=1{% endif %}"><span>全部素材</span></a>
+      <a class="{% if not category %}is-active{% endif %}" href="{{ browse_url(category='') }}"><span>全部分类</span></a>
       {% for key, label in categories.items() %}
-      <a class="{% if category == key %}is-active{% endif %}" href="/appearance?category={{ key }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if tag %}&tag={{ tag|urlencode }}{% endif %}{% if media_type %}&media_type={{ media_type|urlencode }}{% endif %}{% if include_private %}&include_private=1{% endif %}"><span>{{ label }}</span></a>
+      <a class="{% if category == key %}is-active{% endif %}" href="{{ browse_url(category=key) }}"><span>{{ label }}</span></a>
       {% endfor %}
-      <a class="{% if category == 'uncategorized' %}is-active{% endif %}" href="/appearance?category=uncategorized{% if include_private %}&include_private=1{% endif %}"><span>暂未分类</span></a>
+      <a class="{% if category == 'uncategorized' %}is-active{% endif %}" href="{{ browse_url(category='uncategorized') }}"><span>暂未分类</span></a>
     </nav>
     <div class="appearance-private-filter">
-      <label><input type="checkbox" data-private-filter {% if include_private %}checked{% endif %}><span>显示隐藏素材</span></label>
+      <label class="privacy-switch"><input type="checkbox" data-private-filter {% if include_private %}checked{% endif %}><span class="privacy-track" aria-hidden="true"></span><span>显示私密</span></label>
     </div>
   </aside>
 </div>
