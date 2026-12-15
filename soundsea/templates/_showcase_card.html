@@ -1,0 +1,38 @@
+{% macro list_card(item, preview=false) %}
+{% set thumb_id = (item.avatar_id or item.portrait_id) if preview else none %}
+{% if preview %}<div class="showcase-card">{% else %}<a class="showcase-card" href="/showcase/cards/{{ item.card_id }}">{% endif %}
+  {% if thumb_id or item.has_image %}
+  <img src="{{ '/showcase/manage/preview/' ~ item.card_id ~ '/thumbnail/' ~ thumb_id if preview else '/showcase/cards/' ~ item.card_id ~ '/thumbnail' }}"
+       alt="" width="240" height="240" loading="lazy" decoding="async">
+  {% else %}
+  <span class="showcase-placeholder" aria-hidden="true">{{ item.name[:1] }}</span>
+  {% endif %}
+  <span class="showcase-card-name">{{ item.name }}</span>
+  {% if item.nickname %}<span class="showcase-nickname">{{ item.nickname }}</span>{% endif %}
+{% if preview %}</div>{% else %}</a>{% endif %}
+{% endmacro %}
+
+{% macro detail_card(card, preview=false) %}
+<article class="showcase-detail">
+  <header>
+    {% if card.avatar_id %}
+    <img class="showcase-avatar" width="96" height="96"
+         src="{{ '/showcase/manage/preview/' ~ card.card_id ~ '/avatar/' ~ card.avatar_id if preview else '/showcase/cards/' ~ card.card_id ~ '/avatar' }}"
+         alt="" loading="lazy" decoding="async">
+    {% endif %}
+    <div>
+      <h1>{{ card.name }}</h1>
+      {% if card.nickname %}<p class="showcase-nickname">{{ card.nickname }}</p>{% endif %}
+      {% if card.identity %}<p class="showcase-identity">{{ card.identity }}</p>{% endif %}
+    </div>
+  </header>
+  <div class="showcase-profile">
+    {% if card.portrait_id %}
+    <img class="showcase-portrait"
+         src="{{ '/showcase/manage/preview/' ~ card.card_id ~ '/portrait/' ~ card.portrait_id if preview else '/showcase/cards/' ~ card.card_id ~ '/portrait' }}"
+         alt="{{ card.name }}的立绘" loading="lazy" decoding="async">
+    {% endif %}
+    {% if card.description %}<div class="showcase-description">{{ card.description }}</div>{% endif %}
+  </div>
+</article>
+{% endmacro %}

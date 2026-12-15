@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_showcase_card.html" import detail_card, list_card %}
+{% block title %}展览管理 · 声海回廊{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/showcase.css?v={{ static_v }}">{% endblock %}
+{% block content %}
+<main class="showcase-wrap">
+  <header class="showcase-heading">
+    <h1>{{ '发布预览' if preview_items else '展览管理' }}</h1>
+    <a href="{{ '/showcase/manage' if preview_items else '/showcase' }}">{{ '返回选择' if preview_items else '打开访客页' }}</a>
+  </header>
+  {% if preview_items %}
+  <h2>访客列表</h2>
+  <div class="showcase-grid">
+    {% for item in preview_items %}{{ list_card(item, true) }}{% endfor %}
+  </div>
+  <h2>访客详情</h2>
+  <div class="showcase-previews">
+    {% for item in preview_items %}
+    {{ detail_card(item, true) }}
+    {% endfor %}
+  </div>
+  <form action="/showcase/manage" method="post" class="showcase-actions">
+    {% for item in preview_items %}<input type="hidden" name="card_id" value="{{ item.card_id }}">{% endfor %}
+    <input type="hidden" name="approval" value="{{ approval }}">
+    <button class="btn btn-primary" name="action" value="publish">确认公开 {{ preview_items|length }} 张</button>
+  </form>
+  {% else %}
+    {% if replica.node != replica.owner %}<p role="status">展览已暂停。本站取得写入权后可以发布，访客也才能查看。</p>{% endif %}
+    {% if published %}<p role="status">已公开 {{ published }} 张人设卡。</p>{% endif %}
+    {% if withdrawn %}<p role="status">已撤回所选 {{ withdrawn }} 张人设卡。</p>{% endif %}
+    <p>勾选人设卡后可以预览并发布，也可以撤回现有展品。私密卡不会出现在这里。</p>
+    <form action="/showcase/manage" method="post">
+      <div class="showcase-selection">
+        {% for item in available %}
+        <label>
+          <input type="checkbox" name="card_id" value="{{ item.card_id }}">
+          <span><strong>{{ item.name }}</strong>
+          {% if item.version_name and item.version_name != '总卡' %}<small>{{ item.version_name }}</small>{% endif %}</span>
+          <small>{{ '已公开' if item.published else '未公开' }}</small>
+        </label>
+        {% else %}
+        <p>没有可发布的人设卡。</p>
+        {% endfor %}
+      </div>
+      {% if available and replica.node == replica.owner %}
+      <div class="showcase-actions">
+        <button class="btn btn-primary" name="action" value="preview">预览所选</button>
+        <button class="btn btn-secondary" name="action" value="withdraw">撤回所选</button>
+      </div>
+      {% endif %}
+    </form>
+  {% endif %}
+</main>
+{% endblock %}

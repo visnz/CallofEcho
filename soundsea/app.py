@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from . import (
     DATA_VERSION, __version__, cards, exporters as exporters_mod,
     library as library_mod, merge as merge_mod, modules as modules_mod,
-    poses as poses_mod, prompts, v3 as v3mod,
+    poses as poses_mod, prompts, showcase, v3 as v3mod,
 )
 from .config import Settings, check_storage, load_settings
 from .db import connect, migrate
@@ -187,7 +187,11 @@ def _format_dt(value, fmt="%Y-%m-%d %H:%M"):
     return parsed.astimezone().strftime(fmt)
 
 
-def create_app(settings: Settings, *, private: bool = False, replica_status=None) -> FastAPI:
+def create_app(settings: Settings, *, private: bool = False, replica_status=None,
+               showcase_enabled: bool = False) -> FastAPI:
+    if showcase_enabled and not private:
+        raise ValueError("公开展览需要启用带登录保护的私有站点")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         from .backup import open_read
@@ -198,6 +202,8 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
         with instance_lock(settings.data_dir):
             with closing(connect(settings.db_path)) as conn:
                 migrate(conn, private=private)
+                if showcase_enabled:
+                    showcase.initialize(conn)
                 if not private:
                     cards.ensure_sample_card(conn, v3mod.sample_payload)
             yield
@@ -233,12 +239,12 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
         # 不会被 ?v=固定版本号 的旧缓存卡住
         try:
             static_v = str(int(max(
-                (STATIC_DIR / f).stat().st_mtime for f in ("app.css", "app.js"))))
+                (STATIC_DIR / f).stat().st_mtime for f in ("app.css", "app.js", "showcase.css"))))
         except OSError:
             static_v = __version__
         return HTMLResponse(env.get_template(name).render(
             banner=None, active=active, version=__version__, static_v=static_v,
-            replica=replica_status() if replica_status else None, **ctx))
+            replica=replica_status() if replica_status else None, showcase_enabled=showcase_enabled, **ctx))
 
     def preview_cache_path(key: str) -> Path | None:
         kind, _, token = key.partition(":")
@@ -2066,6 +2072,8 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
             raise
         return RedirectResponse(f"/cards/{card_id}", status_code=303)
 
+    if showcase_enabled:
+        showcase.register(app, settings, db, render)
     return app
 
 

@@ -47,7 +47,12 @@ Windows 使用 .venv/Scripts/python.exe。回环默认 8100，站主本机开发
 
 ## 验收命令
 
+带登录保护的私有站点可以启用人设卡展览。部署时使用与公共提交配套的私有包，在开放展览的实例上设置 `SOUNDSEA_SHOWCASE=1`。站主登录后通过「展览管理」预览并发布，访客访问同域名的 `/showcase`。展览实例持有写入权时开放。交接期间及另一端持有写入权时暂停展示，避免使用尚未收到私密变更的副本。
+
+已确认的展览内容保存在该站点的数据库和备份中。同步交接传播卡片及其私密状态。展览图片缓存位于 `SOUNDSEA_CACHE_DIR/showcase-v1`，可删除重建。反向代理应保留展览图片的 Cache-Control 和 ETag，并把条件请求交给应用重新检查权限。
+
     python -m scripts.check_ux
     python private-edition/check_acceptance.py
+    python -m scripts.check_showcase
 
 第二条随私有交付提供，包含两台回环副本、合成账号、图谱替身、对话、记忆、旧存档、附件、故障注入和退出码检查。上线验收须另用 ECS HTTPS、手机和 E 盘实拉加密归档。

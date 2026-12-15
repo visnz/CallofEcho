@@ -7,6 +7,7 @@
   <title>{% block title %}声海回廊{% endblock %}</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css?v={{ static_v }}">
+  {% block head %}{% endblock %}
   {% if replica %}
   <meta name="soundsea-epoch" content="{{ replica.epoch }}">
   <script src="/sync/browser.js" defer></script>
@@ -84,6 +85,9 @@
     <a class="navlink {% if active == 'poses' %}is-active{% endif %}" href="/poses">姿态</a>
     <a class="navlink {% if active == 'prompts' %}is-active{% endif %}" href="/prompts">提示词</a>
     <a class="navlink {% if active == 'memories' %}is-active{% endif %}" href="/memories">记忆</a>
+    {% if showcase_enabled %}
+    <a class="navlink {% if active == 'showcase' %}is-active{% endif %}" href="/showcase/manage">展览管理</a>
+    {% endif %}
     {% if replica %}
     <a class="navlink" href="/sync" title="本端修订 {{ replica.revision }}，最近同步 {{ replica.synced_utc or '尚无' }}">
       {{ '隔离恢复' if replica.isolated else ('本端可编辑' if replica.node == replica.owner else '本端只读') }}
