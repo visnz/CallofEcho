@@ -188,7 +188,7 @@ def _format_dt(value, fmt="%Y-%m-%d %H:%M"):
 
 
 def create_app(settings: Settings, *, private: bool = False, replica_status=None,
-               showcase_enabled: bool = False) -> FastAPI:
+               showcase_enabled: bool = False, showcase_url: str = "/showcase") -> FastAPI:
     if showcase_enabled and not private:
         raise ValueError("公开展览需要启用带登录保护的私有站点")
 
@@ -203,7 +203,7 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
             with closing(connect(settings.db_path)) as conn:
                 migrate(conn, private=private)
                 if showcase_enabled:
-                    showcase.initialize(conn)
+                    showcase.initialize(conn, settings)
                 if not private:
                     cards.ensure_sample_card(conn, v3mod.sample_payload)
             yield
@@ -244,7 +244,8 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
             static_v = __version__
         return HTMLResponse(env.get_template(name).render(
             banner=None, active=active, version=__version__, static_v=static_v,
-            replica=replica_status() if replica_status else None, showcase_enabled=showcase_enabled, **ctx))
+            replica=replica_status() if replica_status else None, showcase_enabled=showcase_enabled,
+            showcase_url=showcase_url, **ctx))
 
     def preview_cache_path(key: str) -> Path | None:
         kind, _, token = key.partition(":")
@@ -1170,7 +1171,8 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
             cards.set_private(conn, card_id, private)
         finally:
             conn.close()
-        return RedirectResponse(f"/cards/{card_id}", status_code=303)
+        suffix = "?showcase_privacy=1" if private and showcase_enabled else ""
+        return RedirectResponse(f"/cards/{card_id}{suffix}", status_code=303)
 
     @app.post("/cards/{card_id}/group")
     def card_group(card_id: str, group_name: str = Form("")):

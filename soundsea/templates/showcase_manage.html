@@ -6,7 +6,7 @@
 <main class="showcase-wrap">
   <header class="showcase-heading">
     <h1>{{ '发布预览' if preview_items else '展览管理' }}</h1>
-    <a href="{{ '/showcase/manage' if preview_items else '/showcase' }}">{{ '返回选择' if preview_items else '打开访客页' }}</a>
+    <a href="{{ '/showcase/manage' if preview_items else showcase_url }}">{{ '返回选择' if preview_items else '打开访客页' }}</a>
   </header>
   {% if preview_items %}
   <h2>访客列表</h2>
@@ -25,9 +25,13 @@
     <button class="btn btn-primary" name="action" value="publish">确认公开 {{ preview_items|length }} 张</button>
   </form>
   {% else %}
-    {% if replica.node != replica.owner %}<p role="status">展览已暂停。本站取得写入权后可以发布，访客也才能查看。</p>{% endif %}
-    {% if published %}<p role="status">已公开 {{ published }} 张人设卡。</p>{% endif %}
-    {% if withdrawn %}<p role="status">已撤回所选 {{ withdrawn }} 张人设卡。</p>{% endif %}
+    {% if replica.node != replica.owner %}<p role="status">请在持有写入权的一端管理展览。</p>{% endif %}
+    {% if pending_count %}
+    <p role="status">待同步 {{ pending_count }} 项。云端确认后更新状态。</p>
+    {% if replica.node == replica.owner %}
+    <form action="/showcase/manage" method="post"><button class="btn btn-secondary" name="action" value="retry">重试待同步</button></form>
+    {% endif %}
+    {% endif %}
     <p>勾选人设卡后可以预览并发布，也可以撤回现有展品。私密卡不会出现在这里。</p>
     <form action="/showcase/manage" method="post">
       <div class="showcase-selection">
@@ -36,7 +40,7 @@
           <input type="checkbox" name="card_id" value="{{ item.card_id }}">
           <span><strong>{{ item.name }}</strong>
           {% if item.version_name and item.version_name != '总卡' %}<small>{{ item.version_name }}</small>{% endif %}</span>
-          <small>{{ '已公开' if item.published else '未公开' }}</small>
+          <small>{{ '待同步' if item.pending else ('已公开' if item.published else ('撤回已确认' if item.confirmed else '未公开')) }}</small>
         </label>
         {% else %}
         <p>没有可发布的人设卡。</p>

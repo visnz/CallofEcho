@@ -5,13 +5,17 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import time
 from tempfile import gettempdir
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from soundsea import cards, db, showcase
+from soundsea import cards, db, showcase, showcase_delivery
 from soundsea.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +37,7 @@ def check(root):
         hidden = make_card("私密角色")
         cards.set_private(conn, hidden, True)
         unpublished = make_card("未公开角色")
+        legacy = make_card("旧展品", description="升级前未发布的草稿")
         batch = [featured] + [make_card(f"合成展品{i:02}") for i in range(showcase.PAGE_SIZE)]
         png = BytesIO()
         Image.new("RGB", (800, 1000), "skyblue").save(png, "PNG")
@@ -43,6 +48,12 @@ def check(root):
                     original = aid
 
     initialize(settings, "init", "cloud")
+    with closing(db.connect(settings.db_path)) as conn, conn:
+        conn.execute("""CREATE TABLE showcase_cards (card_id TEXT PRIMARY KEY, published_at TEXT NOT NULL,
+            name TEXT NOT NULL, nickname TEXT NOT NULL, identity TEXT NOT NULL, description TEXT NOT NULL,
+            avatar_id TEXT, portrait_id TEXT)""")
+        conn.execute("INSERT INTO showcase_cards VALUES (?,?,?,?,?,?,NULL,NULL)",
+                     (legacy, cards.utcnow(), "旧展品", "", "", "上版审核内容"))
     salt = uuid4().bytes
     password = "synthetic showroom password"
     config = {"SOUNDSEA_ORIGIN": ORIGIN, "SOUNDSEA_SESSION_KEY": "k" * 40,
@@ -72,6 +83,10 @@ def check(root):
         def update(action, ids, **fields):
             return owner.post("/showcase/manage", data=dict(action=action, card_id=ids, **fields), headers=headers)
 
+        migrated = visitor.get(f"/showcase/cards/{legacy}")
+        assert "上版审核内容" in migrated.text and "升级前未发布的草稿" not in migrated.text
+        assert update("withdraw", [legacy]).status_code == 303
+        assert visitor.get(f"/showcase/cards/{legacy}").status_code == 404
         assert update("preview", [featured, hidden]).status_code == 409
         assert update("publish", batch).status_code == 409
         preview = update("preview", batch)
@@ -130,14 +145,135 @@ def check(root):
         assert visitor.get(f"/showcase/cards/{other}").status_code == 200
         assert update("withdraw", [other]).status_code == 303
         assert visitor.get(f"/showcase/cards/{other}").status_code == 404
-        # The old copy stays closed while another replica can change privacy.
+        # A confirmed cloud snapshot remains visible while another replica edits.
         with closing(db.connect(settings.db_path)) as conn, conn:
             conn.execute("UPDATE sync_state SET owner='local', epoch=1")
-        assert visitor.get("/showcase").status_code == 404
-        assert visitor.get(f"/showcase/cards/{batch[2]}").status_code == 404
+        assert visitor.get("/showcase").status_code == 200
+        assert visitor.get(f"/showcase/cards/{batch[2]}").status_code == 200
         assert owner.get("/showcase/manage").status_code == 200
         assert owner.post("/showcase/manage", data={"action": "withdraw", "card_id": [batch[2]]},
                           headers={**headers, "X-SoundSea-Epoch": "1"}).status_code == 409
+
+
+def check_dual(root):
+    from check_acceptance import cli, make_socket, post, run, settings_at
+    from serve import initialize, make_app, password_hash
+
+    local = settings_at(root, "showcase-local")
+    initialize(local, "init", "local")
+    baseline = root / "showcase-baseline"
+    cli("export", "--data", local.data_dir, "--assets", local.assets_dir, "--out", baseline)
+    cloud = settings_at(root, "showcase-cloud", restored=True)
+    cli("restore", "--archive", baseline, "--to", cloud.data_dir)
+    initialize(cloud, "attach", "cloud")
+    local_socket, local_url = make_socket()
+    cloud_socket, cloud_url = make_socket()
+    salt = uuid4().bytes
+    password = "synthetic dual showcase password"
+    token = "synthetic-showcase-wire-" + "x" * 40
+    config = {"SOUNDSEA_SHOWCASE": "1", "SOUNDSEA_SESSION_KEY": "k" * 40, "SOUNDSEA_SYNC_TOKEN": token,
+              "SOUNDSEA_PASSWORD_HASH": salt.hex() + "$" + password_hash(password, salt)}
+    local_app = make_app(local, dict(config, SOUNDSEA_ORIGIN=local_url, SOUNDSEA_PEER_ORIGIN=cloud_url))
+    cloud_app = make_app(cloud, dict(config, SOUNDSEA_ORIGIN=cloud_url, SOUNDSEA_PEER_ORIGIN=local_url))
+
+    with run(local_app, local_socket), run(cloud_app, cloud_socket), \
+            httpx.Client(base_url=local_url, timeout=12) as owner, \
+            httpx.Client(base_url=cloud_url, timeout=12) as visitor:
+        assert owner.post("/login", data={"user": "owner", "password": password},
+                          headers={"Origin": local_url}).status_code == 303
+        assert visitor.get("/showcase").status_code == 200
+        created = post(owner, "/cards", {"name": "双端合成展品", "description": "已审核的公开版本"})
+        assert created.status_code == 303
+        card_url = urlsplit(created.headers["location"]).path
+        card_id = card_url.rsplit("/", 1)[-1]
+        endpoint = f"/showcase/cards/{card_id}"
+        picture = BytesIO()
+        Image.new("RGB", (64, 64), "steelblue").save(picture, "PNG")
+        for slot in ("avatar", "portrait"):
+            assert post(owner, card_url + "/gallery", {"slot": slot},
+                        files={"file": ("test.png", picture.getvalue(), "image/png")}).status_code == 303
+        with closing(db.connect(cloud.db_path)) as conn:
+            assert not cards.get_card(conn, card_id)
+        assert visitor.get(endpoint).status_code == 404
+
+        def approved():
+            preview = post(owner, "/showcase/manage", {"action": "preview", "card_id": card_id})
+            assert preview.status_code == 200
+            return re.search(r'name="approval" value="([0-9a-f]+)"', preview.text)[1]
+
+        def expect(condition):
+            deadline = time.monotonic() + 9
+            while time.monotonic() < deadline:
+                if condition():
+                    return
+                time.sleep(.10)
+            assert condition()
+
+        def confirmed():
+            with closing(db.connect(local.db_path)) as conn:
+                pending = showcase_delivery.pending(conn, 1)
+            return not pending
+
+        approval = approved()
+        accept = showcase_delivery.accept
+
+        def unavailable(*args, **kwargs):
+            raise ValueError("synthetic unavailable receiver")
+
+        with patch.object(showcase_delivery, "accept", unavailable):
+            assert post(owner, "/showcase/manage", {"action": "publish", "card_id": card_id,
+                                                   "approval": approval}).status_code == 303
+            assert "待同步" in owner.get("/showcase/manage").text
+            assert visitor.get(endpoint).status_code == 404
+        expect(confirmed)
+        assert "已公开" in owner.get("/showcase/manage").text
+        assert "已审核的公开版本" in visitor.get(endpoint).text
+        assert owner.get("/sync/status").json()["owner"] == "local"
+        assert post(owner, card_url + "/edit", {"name": "双端合成展品", "description": "本地草稿"}).status_code == 303
+        assert "本地草稿" in owner.get(card_url).text
+        assert "已审核的公开版本" in visitor.get(endpoint).text
+        assert "本地草稿" not in visitor.get(endpoint).text
+
+        with closing(db.connect(local.db_path)) as conn:
+            published = dict(conn.execute("SELECT card_id, seq, snapshot FROM showcase_outbox WHERE card_id=?",
+                                          (card_id,)).fetchone())
+            baseline_id = conn.execute("SELECT baseline FROM sync_state").fetchone()[0]
+        stale = dict(published, baseline=baseline_id, epoch=0)
+        old_tags = {}
+        for variant in ("avatar", "thumbnail", "portrait"):
+            path = f"{endpoint}/{variant}"
+            image = visitor.get(path)
+            assert image.status_code == 200
+            old_tags[path] = image.headers["etag"]
+
+        with patch.object(showcase_delivery, "accept", unavailable):
+            redirect = post(owner, card_url + "/privacy", {"private": "1"})
+            assert "待同步" in parse_qs(urlsplit(redirect.headers["location"]).query)["toast"][0]
+            assert "待同步" in owner.get("/showcase/manage").text
+            assert visitor.get(endpoint).status_code == 200
+            assert not confirmed()
+
+        # The peer can commit the withdrawal before its acknowledgement arrives.
+        def lose_ack(*args, **kwargs):
+            accept(*args, **kwargs)
+            raise ValueError("synthetic lost acknowledgement")
+
+        with patch.object(showcase_delivery, "accept", lose_ack):
+            assert post(owner, "/showcase/manage", {"action": "retry"}).status_code == 303
+            expect(lambda: visitor.get(endpoint).status_code == 404)
+            assert not confirmed() and "待同步" in owner.get("/showcase/manage").text
+        expect(confirmed)
+        assert visitor.get(endpoint).status_code == 404
+        for path, etag in old_tags.items():
+            denied = visitor.get(path, headers={"If-None-Match": etag})
+            assert denied.status_code == 404 and denied.headers["cache-control"] == "no-store"
+        assert visitor.post("/sync/wire/showcase", json=stale).status_code == 401
+        assert visitor.post("/sync/wire/showcase", json=stale,
+                            headers={"Authorization": "Bearer " + token}).status_code == 409
+        assert post(owner, card_url + "/privacy", {"private": "0"}).status_code == 303
+        assert visitor.get(endpoint).status_code == 404
+        assert owner.get("/sync/status").json()["owner"] == "local"
+        print("Dual showcase passed: local editing, anonymous cloud snapshot, pending and acknowledged withdrawal")
 
 
 if __name__ == "__main__":
@@ -146,6 +282,7 @@ if __name__ == "__main__":
     folder.mkdir()
     try:
         check(folder)
+        check_dual(folder)
         print("Showcase checks passed")
     finally:
         if folder.resolve().parent == temp_root:
