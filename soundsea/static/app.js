@@ -940,6 +940,23 @@
     }, true);
   }
   // 元数据只向本站请求预览，图片和私密开关到保存时才一起提交。
+  const metadataRequest = async (url, options, connectionMessage) => {
+    let res;
+    try {
+      res = await fetch(url, options);
+    } catch {
+      throw new Error(connectionMessage);
+    }
+    const result = await res.json().catch(() => null);
+    if (!res.ok) {
+      const detail = [result?.detail, result?.error].find(value => typeof value === "string" && value);
+      const messages = {401: "请重新登录", 413: "上传内容超过服务器大小限制"};
+      throw new Error(detail || messages[res.status] || `服务返回 HTTP ${res.status}`);
+    }
+    if (!result) throw new Error("服务返回的内容无法读取，请确认站点仍在线");
+    return result;
+  };
+
   $$(".look-json").forEach(box => {
     const form = box.closest("form");
     const input = $("textarea", box);
@@ -970,15 +987,14 @@
       if (!text) return;
       timer = setTimeout(async () => {
         try {
-          const res = await fetch(api + "/preview", {method:"POST",
-            body:new URLSearchParams({metadata:text, asset_id:id})});
-          const obj = await res.json();
+          const obj = await metadataRequest(api + "/preview", {method:"POST",
+            body:new URLSearchParams({metadata:text, asset_id:id})},
+            "连接不到声海回廊。请确认站点在线，JSON 已保留。");
           if (current !== revision) return;
-          if (!res.ok) throw new Error(obj.detail || "无法预览");
           const details = collection === "poses" ? [obj.description, obj.suggested_use] : [obj.category, obj.media_type, obj.tags];
           preview.textContent = [obj.title, ...details].filter(Boolean).join(" · ");
         } catch (err) {
-          if (current === revision) report(err.message);
+          if (current === revision) preview.textContent = `预览失败 · ${err.message}`;
         }
       }, 260);
     };
@@ -1034,9 +1050,9 @@
       report("");
       const scrollTop = window.scrollY;
       try {
-        const res = await fetch(form.action, {method:"POST", headers:{Accept:"application/json"}, body:new FormData(form)});
-        const obj = await res.json();
-        if (!res.ok) throw new Error(obj.detail || "保存失败");
+        const obj = await metadataRequest(form.action,
+          {method:"POST", headers:{Accept:"application/json"}, body:new FormData(form)},
+          "保存连接中断，输入已保留。重试前请先在列表里确认是否已保存。");
         const url = new URL(id ? location.href : api, location.origin);
         if (obj.selected) url.searchParams.set("selected", obj.selected);
         if (form.elements.is_private.checked) url.searchParams.set("include_private", "1");
