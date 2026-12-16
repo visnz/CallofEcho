@@ -30,6 +30,7 @@ ASSET_COLUMNS = {
     "module_assets": ("rel_path",), "library_assets": ("rel_path",),
     "appearance_source_images": ("rel_path",), "prompt_images": ("rel_path",),
     "prompt_revision_files": ("rel_path",),
+    "filament_captures": ("image_path", "raw_path"),
     "poses": ("model_path", "thumbnail_path", "reference_path"), "pose_body": ("model_id",),
 }
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")

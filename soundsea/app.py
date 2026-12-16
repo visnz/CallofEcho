@@ -22,12 +22,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from . import (
-    DATA_VERSION, __version__, cards, exporters as exporters_mod,
+    DATA_VERSION, __version__, cards, exporters as exporters_mod, filaments,
     library as library_mod, merge as merge_mod, modules as modules_mod,
     poses as poses_mod, prompts, showcase, v3 as v3mod,
 )
 from .config import Settings, check_storage, load_settings
-from .db import connect, migrate
+from .db import connect, ensure_filament_schema, migrate
 from .seiyuu import SeiyuuClient, SeiyuuError
 from .storage import instance_lock
 
@@ -202,6 +202,7 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
         with instance_lock(settings.data_dir):
             with closing(connect(settings.db_path)) as conn:
                 migrate(conn, private=private)
+                ensure_filament_schema(conn, private=private)
                 if showcase_enabled:
                     showcase.initialize(conn, settings)
                 if not private:
@@ -239,7 +240,7 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
         # 不会被 ?v=固定版本号 的旧缓存卡住
         try:
             static_v = str(int(max(
-                (STATIC_DIR / f).stat().st_mtime for f in ("app.css", "app.js", "showcase.css"))))
+                (STATIC_DIR / f).stat().st_mtime for f in ("app.css", "app.js", "showcase.css", "filaments.css"))))
         except OSError:
             static_v = __version__
         return HTMLResponse(env.get_template(name).render(
@@ -407,6 +408,7 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
         return RedirectResponse("/cards")
 
     prompts.register(app, db, render, settings.assets_dir)
+    filaments.register(app, db, render, settings.assets_dir)
 
     @app.get("/memories", response_class=HTMLResponse)
     def memories():

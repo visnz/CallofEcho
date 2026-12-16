@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}线材库 · 声海回廊{% endblock %}
+{% macro swatch(value) %}
+  {% if value %}<span class="filament-swatch" style="background-color:{{ value }}" aria-hidden="true"></span>{% endif %}
+{% endmacro %}
+{% block head %}<link rel="stylesheet" href="/static/filaments.css?v={{ static_v }}">{% endblock %}
+{% block content %}
+<div class="filament-layout">
+  <aside class="panel filament-list">
+    <div class="slot-bar"><h1 class="panel-title">线材库</h1><a class="btn btn-primary btn-sm" href="/filaments?id=new">＋ 新建</a></div>
+    <form class="filament-search" method="get" action="/filaments">
+      {% if archived %}<input type="hidden" name="archived" value="1">{% endif %}
+      <input name="q" type="search" aria-label="搜索线材" placeholder="搜索名称、品牌、材料或色号" value="{{ q }}" maxlength="120">
+      <button type="submit" class="btn btn-secondary btn-sm">搜索</button>
+    </form>
+    <nav aria-label="线材列表">
+      {% for item in entries %}
+      <a class="prompt-link{% if entry and entry.filament_id == item.filament_id %} current{% endif %}"
+         href="/filaments?id={{ item.filament_id }}{% if archived %}&amp;archived=1{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">
+        {{ swatch(item.swatch) }}<span>{{ item.name }}{% if item.brand or item.material %}
+        <small>{{ [item.brand, item.material]|reject('equalto','')|join(' · ') }}</small>{% endif %}</span>
+      </a>
+      {% else %}
+      <p class="muted">{{ '没有匹配的线材' if q else ('未归档线材为空' if not archived else '暂无归档线材') }}</p>
+      {% endfor %}
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="{{ '/filaments' if archived else '/filaments?archived=1' }}">{{ '返回线材库' if archived else '查看归档' }}</a>
+  </aside>
+
+  <main class="filament-main">
+    <section class="panel">
+      <div class="slot-bar"><h2 class="panel-title">{{ entry.name if entry else '新建线材' }}</h2>
+        {% if entry %}
+        <form action="/filaments/{{ entry.filament_id }}/archive" method="post">
+          <input type="hidden" name="archived" value="{{ 0 if entry.archived else 1 }}">
+          <button type="submit" class="btn btn-ghost btn-sm">{{ '恢复线材' if entry.archived else '归档线材' }}</button>
+        </form>
+        {% endif %}
+      </div>
+      <form action="/filaments/{{ entry.filament_id if entry else 'new' }}/save" method="post" data-dirty>
+        <div class="filament-fields">
+          {% for key, (label, limit) in card_fields.items() %}
+          <label{% if key == 'notes' %} class="filament-wide"{% endif %}>{{ label }}
+            {% if key == 'notes' %}<textarea name="{{ key }}" rows="3" maxlength="{{ limit }}">{{ entry[key] if entry else '' }}</textarea>
+            {% else %}<input name="{{ key }}" type="{{ 'url' if key == 'purchase_url' else 'text' }}" maxlength="{{ limit }}"
+                         value="{{ entry[key] if entry else '' }}"{% if key == 'name' %} required{% endif %}>{% endif %}
+          </label>
+          {% endfor %}
+        </div>
+        <button type="submit" class="btn btn-primary">保存线材</button>
+      </form>
+    </section>
+
+    {% if entry %}
+    <div class="filament-views">
+      {% for kind, title in views.items() %}
+      <section class="panel">
+        <h2 class="panel-title">{{ title }}</h2>
+        {% for shot in captures if shot.kind == kind %}
+        <article class="filament-shot">
+          {% if shot.image_path %}
+          <a href="/filaments/captures/{{ shot.capture_id }}/image">
+            <img src="/filaments/captures/{{ shot.capture_id }}/image" alt="{{ title }} · {{ shot.lighting }}" loading="lazy" decoding="async">
+          </a>
+          {% endif %}
+          <strong>{{ shot.lighting }}</strong>
+          {% if shot.color_hex %}<p class="filament-color">{{ swatch(shot.color_hex) }}<code>{{ shot.color_hex }}</code><small>{{ color_bases[shot.color_basis] }}</small></p>{% endif %}
+          {% for key, label in [('camera','相机'), ('chart','色卡'), ('print_settings','打印')] if shot[key] %}
+          <p><small>{{ label }}</small> {{ shot[key] }}</p>
+          {% endfor %}
+          {% if shot.notes %}<p>{{ shot.notes }}</p>{% endif %}
+          {% if shot.raw_path %}<a class="btn btn-secondary btn-sm" href="/filaments/captures/{{ shot.capture_id }}/raw">下载 NEF</a>{% endif %}
+        </article>
+        {% else %}
+        <p class="muted">暂无记录</p>
+        {% endfor %}
+      </section>
+      {% endfor %}
+    </div>
+    {% if not entry.archived %}
+    <details class="panel disclosure">
+      <summary class="panel-title">添加拍摄记录</summary>
+      <form class="filament-capture-form" action="/filaments/{{ entry.filament_id }}/captures" method="post" enctype="multipart/form-data">
+        <div class="filament-fields">
+          <label>记录类型<select name="kind">{% for kind, title in views.items() %}<option value="{{ kind }}">{{ title }}</option>{% endfor %}</select></label>
+          <label>光线或场景<input name="lighting" required maxlength="240" placeholder="例如 桌灯 · 夜间 · 顶灯关闭"></label>
+          <label>相机与曝光<input name="camera" maxlength="240" placeholder="例如 D750 · ISO 100 · f/5.6 · 1/60"></label>
+          <label>色卡型号<input name="chart" maxlength="120"></label>
+          <label>参考色（可选）<input name="color_hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" placeholder="#CABBDE"></label>
+          <label>参考色来源<select name="color_basis"><option value="">选择来源</option><option value="estimate">估算</option><option value="calibrated">已校准</option></select></label>
+          <label>打印参数与样件<input name="print_settings" maxlength="500" placeholder="例如 0.4 mm · 0.12 mm · 倒角样块"></label>
+          <label>备注<input name="notes" maxlength="1000"></label>
+          <label class="appearance-dropzone"><span><b data-file-name>选择、拖入或粘贴预览图</b><small>图片 ≤ 8 MiB</small></span>
+            <input class="appearance-file-input" type="file" name="image" accept="image/*">
+          </label>
+          <label class="appearance-dropzone"><span><b data-file-name>选择或拖入 NEF 原片</b><small>可选 · ≤ 64 MiB</small></span>
+            <input class="appearance-file-input" type="file" name="raw" accept=".nef">
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary">保存拍摄记录</button>
+      </form>
+    </details>
+    {% endif %}
+    {% endif %}
+  </main>
+</div>
+{% endblock %}

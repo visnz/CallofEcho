@@ -11,6 +11,35 @@ CARD_VERSION_SCHEMA_PATH = SCHEMA_PATH.with_name("card_version_schema.sql")
 PROMPT_SCHEMA_PATH = SCHEMA_PATH.with_name("prompt_schema.sql")
 POSE_SCHEMA_PATH = SCHEMA_PATH.with_name("pose_schema.sql")
 APPEARANCE_SCHEMA_PATH = SCHEMA_PATH.with_name("appearance_schema.sql")
+FILAMENT_SCHEMA_PATH = SCHEMA_PATH.with_name("filament_schema.sql")
+FILAMENT_TABLES = ("filaments", "filament_captures")
+
+
+def install_replica_tracking(conn: sqlite3.Connection, tables) -> None:
+    for table in tables:
+        schema = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        if not any(row["pk"] for row in schema):
+            raise ValueError(f"同步表缺少主键：{table}")
+        fields = [row["name"] for row in schema]
+        for action, before, after in (("INSERT", None, "NEW"), ("UPDATE", "OLD", "NEW"), ("DELETE", "OLD", None)):
+            def image(alias):
+                return ("json_object(" + ",".join(f"'{field}',{alias}.{field}" for field in fields) + ")"
+                        if alias else "NULL")
+            conn.execute(f"""CREATE TRIGGER IF NOT EXISTS sync_guard_{table}_{action} BEFORE {action} ON {table}
+                WHEN EXISTS(SELECT 1 FROM sync_state WHERE replay=0 AND owner<>node)
+                BEGIN SELECT RAISE(ABORT,'replica is read-only'); END""")
+            conn.execute(f"""CREATE TRIGGER IF NOT EXISTS sync_record_{table}_{action} AFTER {action} ON {table}
+                WHEN EXISTS(SELECT 1 FROM sync_state WHERE replay=0)
+                BEGIN INSERT INTO sync_log(op,tab,prior,next,epoch)
+                SELECT lower(hex(randomblob(16))),'{table}',{image(before)},{image(after)},epoch
+                FROM sync_state; END""")
+
+
+def ensure_filament_schema(conn: sqlite3.Connection, *, private: bool = False) -> None:
+    with conn:
+        conn.executescript("BEGIN IMMEDIATE;\n" + FILAMENT_SCHEMA_PATH.read_text(encoding="utf-8"))
+        if private:
+            install_replica_tracking(conn, FILAMENT_TABLES)
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -32,6 +61,7 @@ def init_db(db_path: Path) -> None:
         conn.executescript(PROMPT_SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.executescript(POSE_SCHEMA_PATH.read_text(encoding="utf-8"))
         conn.executescript(APPEARANCE_SCHEMA_PATH.read_text(encoding="utf-8"))
+        ensure_filament_schema(conn)
         conn.execute(
             "INSERT INTO meta(key, value) VALUES (?, ?)",
             ("data_version", str(DATA_VERSION)),
