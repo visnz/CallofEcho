@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}导入结果 · 声海回廊{% endblock %}
+{% block content %}
+<section class="panel batch-preview">
+  <div class="panel-head">
+    <h1 class="panel-title">导入结果 · 新增 {{ count }} 张</h1>
+    <a class="btn btn-secondary" href="/cards">返回角色列表</a>
+  </div>
+  {% for row in results %}
+  <div class="batch-row">
+    <strong>{{ row.name }}</strong>
+    {% if row.error %}<span class="batch-error">{{ row.error }}</span>
+    {% else %}<span>{{ row.message }}</span>{% endif %}
+    {% if row.card_id %}<a href="/cards/{{ row.card_id }}">打开主卡</a>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

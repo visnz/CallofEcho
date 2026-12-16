@@ -55,6 +55,7 @@ def garden_card_to_payload(template: dict) -> dict:
     payload["player_relationship"] = template.get("player_relationship", "") or ""
     payload["player_address"] = template.get("player_address", "") or ""
     payload["player_calls_character"] = template.get("player_calls_character", "") or ""
+    payload["friendship_response"] = template.get("friendship_response", "") or ""
     payload["intimacy_response"] = template.get("intimacy_response", "") or ""
     pf = template.get("public_profile") or {}
     payload["gender"] = pf.get("gender", "") or ""
@@ -96,8 +97,9 @@ def payload_to_garden_template(payload: dict, card_id: str) -> dict:
         "player_relationship": payload.get("player_relationship", "") or "",
         "speech_style": payload.get("speech_style", "") or "",
     }
-    if payload.get("intimacy_response"):
-        template["intimacy_response"] = payload["intimacy_response"]
+    for key in ("friendship_response", "intimacy_response"):
+        if payload.get(key):
+            template[key] = payload[key]
     if payload.get("life_form"):
         template["life_form"] = payload["life_form"]
     template.update(extra)

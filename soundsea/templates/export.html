@@ -6,7 +6,7 @@
   <div>
     <span class="eyebrow">人设卡 · 导出</span>
     <h1>{{ card.name }}</h1>
-    <p class="lead">三种格式取自同一份数据。Markdown 中嵌入的 JSON 与 V3 角色卡逐字段一致；ZIP 含全部词条附件与 SHA-256 清单。</p>
+    <p class="lead">可导出当前版本，也可把同一角色的主卡与分卡存为一个 JSON。</p>
   </div>
   <a class="btn btn-secondary" href="/cards/{{ card.card_id }}">
     <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回卡片
@@ -15,12 +15,19 @@
 
 <div class="btn-row copy-exports">
   <button class="btn btn-secondary" data-copy-export="/cards/{{ card.card_id }}/export.json">复制 V3 JSON</button>
+  <button class="btn btn-secondary" data-copy-export="/cards/{{ card.card_id }}/export-group.json">复制卡组 JSON</button>
   <button class="btn btn-secondary" data-copy-export="/cards/{{ card.card_id }}/export.md">复制 Markdown</button>
   {% for f in other_formats if f.implemented %}
   <button class="btn btn-secondary" data-copy-export="/cards/{{ card.card_id }}/export/{{ f.format }}.json">复制 {{ f.label }}</button>
   {% endfor %}
 </div>
 <div class="settings-grid">
+  <a class="set-card" href="/cards/{{ card.card_id }}/export-group.json">
+    <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg></span>
+    <h3>卡组 JSON</h3>
+    <p>含主卡与全部当前版本的角色卡正文。分享整组时请核对其中的完整卡。</p>
+    <span class="go">下载 .json<svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+  </a>
   <a class="set-card" href="/cards/{{ card.card_id }}/export.json">
     <span class="set-icon"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg></span>
     <h3>V3 JSON</h3>

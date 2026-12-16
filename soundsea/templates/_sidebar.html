@@ -98,6 +98,7 @@
           <select name="kind" aria-label="导入格式">
             <option value="v3">V3 角色卡</option>
             <option value="framework">框架 JSON（AI 回填）</option>
+            <option value="group">卡组 JSON（主卡与分卡）</option>
             <option value="freeform">自由 JSON（AI 车卡，自动映射）</option>
           </select>
           <input type="file" name="file" accept=".json" multiple required aria-label="选择一个或多个 JSON">
@@ -111,6 +112,9 @@
         </a>
         <a class="rail-link" href="/cards/sample.json">
           <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>下载统一样例 JSON
+        </a>
+        <a class="rail-link" href="/cards/group-sample.json">
+          <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>下载卡组范例 JSON
         </a>
       </div>
     </details>
@@ -141,7 +145,7 @@
         </button>
       </form>
       <div class="tile-grid">
-        <a class="tile" href="/cards/sample.json" title="含标准字段、恋爱互动参考和多来源角色资料检索指引">
+        <a class="tile" href="/cards/sample.json" title="含标准字段、好友与恋爱互动参考和多来源角色资料检索指引">
           <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>统一样例 JSON
         </a>
         <form method="post" action="/cards/{{ card.card_id }}/clone">

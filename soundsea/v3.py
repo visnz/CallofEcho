@@ -23,7 +23,7 @@ CORE_TEXT = [
     "appearance", "background", "personality", "inner_core", "highlight_moments", "speech_style",
     "description", "scenario", "first_mes", "mes_example",
     "player_relationship", "player_address", "player_calls_character",
-    "intimacy_response", "behavior_response",
+    "friendship_response", "intimacy_response", "behavior_response",
     "creator_notes", "creator", "character_version",
     "system_prompt", "post_history_instructions",
 ]
@@ -42,7 +42,7 @@ GARDEN_KEYS = [
     "identity", "species", "gender", "appearance", "background",
     "birthday", "inner_core", "highlight_moments",
     "speech_style", "player_relationship", "player_address",
-    "player_calls_character", "intimacy_response", "behavior_response",
+    "player_calls_character", "friendship_response", "intimacy_response", "behavior_response",
     "custom_fields", "life_form",
 ]
 # V3 标准的可选顶层键：不在通用模型里，但属于规范，导入时原样保留而非判为未知键
@@ -115,13 +115,21 @@ SAMPLE_TEXT = {
     "player_relationship": "与玩家的初始关系：两人一开始是什么关系、了解多少、有没有共同经历。示例：第一次见面的陌生客人，彼此没有印象。",
     "player_address": "角色怎么称呼玩家，可以写关系变化后的叫法。示例：客人，熟了之后叫名字",
     "player_calls_character": "玩家一般怎么称呼角色。示例：老板 / 小例",
+    "friendship_response": (
+        "儿童·朋友约她放学后一起画画｜愿意，先问家人几点来接，约好时间就带上两支笔\n"
+        "儿童·闺蜜想交换最珍爱的贴纸｜想一起玩，但舍不得那张，说今天先换别的\n"
+        "儿童·家人问她和好友为什么吵架｜等有人肯听完整经过，才说出自己的委屈，准备明天先道歉\n"
+        "青少年·好友约她一起放学、分享耳机｜同意，把右耳递过去，说这首歌要听到最后\n"
+        "青少年·好友请她保守秘密｜愿意保守，先问哪些话能转述，遇到危险会提议一起找可信的大人\n"
+        "青少年·好友追问她今天为什么沉默｜先说现在还不想讲，约对方给她一点时间\n"
+        "青少年·好友擅自替她答应邀约｜明确拒绝，说明希望下次由她自己决定\n"
+        "青少年·两人闹别扭后再碰面｜先为自己的气话道歉，问对方愿不愿一起走一段"
+    ),
     "intimacy_response": (
-        "亲密行为反应：与好感度挂钩的互动反应——靠近、触碰、夸奖、赠送这类会影响关系的互动，"
-        "角色会怎么反应、底线在哪。不限于恋爱，动物伙伴、契约对象都可以有。\n"
-        "逐行写「阶段｜反应」，保存后显示成键值对照表。示例：\n"
-        "初识｜保持一臂距离，客气但话少\n"
-        "熟悉之后｜会主动走靠近的一侧，递东西时指尖不躲\n"
-        "被突然抱住｜会僵住，耳朵先红；不躲开，但也不回应"
+        "双方已明确表达好感·对方约她一起放学、分享耳机｜愿意，把音量调小，问下次能不能听对方选的歌\n"
+        "双方已明确表达好感·对方问是否可以牵手｜有些迟疑，说今天想先并肩走，等自己准备好会开口\n"
+        "双方已明确表达好感·对方想在同学面前公开关系｜拒绝，说明自己希望先在两人之间商量\n"
+        "双方已明确表达好感·误以为对方故意爽约｜冷静后为自己的推断道歉，听完解释，再一起约下次"
     ),
     "behavior_response": (
         "一般行为反应：与好感度无关的、角色在普通情境下的习惯性反应，"
@@ -286,6 +294,8 @@ def parse_v3(raw: dict, source_card_id: str, source_revision: str) -> dict:
     for key in GARDEN_KEYS:
         if key in garden:
             payload[key] = garden[key]
+        elif key in data:
+            payload[key] = data[key]
     errors += validate_card(payload, extra_known=set())
     _raise_if_errors(errors)
     extra_garden = {k: v for k, v in garden.items() if k not in GARDEN_KEYS and k != "version"}
@@ -317,11 +327,12 @@ def build_v3(payload: dict) -> dict:
         if merged:
             data["description"] = merged
     garden = {"version": "1.0"}
-    for key in GARDEN_KEYS:
-        if payload.get(key) not in (None, "", []):
-            garden[key] = payload[key]
     extra = (payload.get("extensions") or {}).get("garden") or {}
-    garden.update({k: v for k, v in extra.items() if k != "version"})
+    for key in GARDEN_KEYS:
+        value = payload.get(key, extra.get(key))
+        if value not in (None, "", []):
+            garden[key] = value
+    garden.update({k: v for k, v in extra.items() if k != "version" and k not in GARDEN_KEYS})
     data["extensions"] = {
         "garden": garden,
         "soundsea": (payload.get("extensions") or {}).get("soundsea") or {"version": "1.0"},
@@ -330,6 +341,14 @@ def build_v3(payload: dict) -> dict:
 
 
 # ---------------------------------------------------------------- 框架 JSON
+
+RELATION_RULE = (
+    "【关系写法】friendship_response 写亲密好友行为反应。儿童角色写友情、闺蜜、家人与成长互动，"
+    "恋爱栏留空。青少年可单独写好友线，涵盖一起放学、分享耳机、守密、闹别扭与修复。"
+    "intimacy_response 写恋爱行为反应，仅当双方都明确表达好感时进入恋爱线。"
+    "同一行为可分别写进两栏，按性格与当下关系给出不同回应。"
+    "逐行用「行为｜角色反应」，涵盖愿意、迟疑、拒绝和事后修复。"
+)
 
 _FRAME_FORMAT_RULE = (
     "【格式硬要求】card 下每个文本字段必须是【一个字符串】："
@@ -368,7 +387,7 @@ def scaffold() -> dict:
         "_instructions": (
             "把本文件连同角色资料发给 AI，请它把信息提炼填写到 card 下对应字段；"
             "填不出的字段留空字符串或空数组；自定义字段（custom_fields）按需添加，每项包含 label 和 value。"
-            + _FRAME_FORMAT_RULE
+            + RELATION_RULE + _FRAME_FORMAT_RULE
         ),
         "card": {k: ("" if k in CORE_TEXT else []) for k in CORE_TEXT + CORE_LIST}
                 | {"character_book": None, "life_form": None},
@@ -380,7 +399,7 @@ def sample_framework(love_example: dict | None = None) -> dict:
     card = sample_payload()
     card.pop("extensions", None)
     love_card = (love_example or {}).get("card") or {}
-    for key in ("intimacy_response", "custom_fields"):
+    for key in ("friendship_response", "intimacy_response", "custom_fields"):
         if key in love_card:
             card[key] = love_card[key]
     return {
@@ -392,7 +411,7 @@ def sample_framework(love_example: dict | None = None) -> dict:
             "说明里提到的 {{user}} / {{char}} 占位符照常保留。"
             "资料里没有的字段留空字符串或空数组，不要保留说明文字。"
             "顶层 research_instructions 是资料搜集提示，请先执行并保留该字段原文；把来源和依据整理进 card.creator_notes。"
-            "intimacy_response 和「能增加亲密感的行为」内含恋爱互动参考，请按角色资料和性格挑选、改写，不要把所有示例都当作角色事实保留。"
+            + RELATION_RULE +
             "tags、alternate_greetings、custom_fields（按需添加，每项 label + value）、"
             "character_book、life_form 同理。"
             + _FRAME_FORMAT_RULE
@@ -418,6 +437,7 @@ def parse_framework(raw: dict) -> dict:
             payload[key] = card[key]
     ext = card.get("extensions") or {}
     payload["extensions"] = {
+        **ext,
         "garden": ext.get("garden") or {"version": "1.0"},
         "soundsea": ext.get("soundsea") or {"version": "1.0", "source": {"card_id": "", "revision": ""}},
     }
@@ -444,6 +464,9 @@ FREEFORM_FIELD_MAP = {
     "description": "description", "人设": "description", "简介": "description",
     "scenario": "scenario", "canvas": "scenario", "情境": "scenario", "世界观": "scenario",
     "first_mes": "first_mes", "开场": "first_mes", "开场白": "first_mes",
+    "friendship_response": "friendship_response", "亲密好友行为反应": "friendship_response",
+    "intimacy_response": "intimacy_response", "恋爱行为反应": "intimacy_response",
+    "亲密行为反应": "intimacy_response",
     "behavior": "behavior_response", "behavior_response": "behavior_response",
     "一般行为反应": "behavior_response", "行为习惯": "behavior_response",
     "examples": "mes_example", "mes_example": "mes_example",
@@ -583,7 +606,8 @@ def render_markdown(payload: dict, card_id: str, entries: list[dict]) -> str:
         ("开场", payload.get("first_mes")),
         ("示例对话", payload.get("mes_example")),
         ("与玩家初始关系", payload.get("player_relationship")),
-        ("亲密行为反应", payload.get("intimacy_response")),
+        ("亲密好友行为反应", payload.get("friendship_response")),
+        ("恋爱行为反应", payload.get("intimacy_response")),
     ]
     for title, body in sections:
         if body:

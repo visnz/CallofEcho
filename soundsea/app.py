@@ -20,9 +20,10 @@ from fastapi import FastAPI, Form, HTTPException, Query, Request, UploadFile
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from . import (
-    DATA_VERSION, __version__, cards, exporters as exporters_mod, filaments,
+    DATA_VERSION, __version__, card_groups, cards, exporters as exporters_mod, filaments,
     library as library_mod, merge as merge_mod, modules as modules_mod,
     poses as poses_mod, prompts, showcase, v3 as v3mod,
 )
@@ -95,7 +96,8 @@ PAGE_GROUPS = [
     ]),
     ("关系", [
         ("player_relationship", "与玩家初始关系"), ("player_address", "称呼玩家"),
-        ("player_calls_character", "玩家称呼角色"), ("intimacy_response", "亲密行为反应"),
+        ("player_calls_character", "玩家称呼角色"),
+        ("friendship_response", "亲密好友行为反应"), ("intimacy_response", "恋爱行为反应"),
         ("behavior_response", "一般行为反应"),
     ]),
     ("创作与系统", [
@@ -107,10 +109,10 @@ PAGE_GROUPS = [
 PAGE_FIELDS = [pair for _, group in PAGE_GROUPS for pair in group]
 WIDE_FIELDS = {"appearance", "background", "personality", "inner_core", "highlight_moments", "speech_style",
                "description", "scenario", "first_mes", "mes_example",
-               "player_relationship", "intimacy_response", "behavior_response",
+               "player_relationship", "friendship_response", "intimacy_response", "behavior_response",
                "creator_notes", "system_prompt", "post_history_instructions"}
 # 以「键｜值」逐行格式书写、用键值对照表呈现的字段
-KV_FIELDS = ("intimacy_response", "behavior_response")
+KV_FIELDS = ("friendship_response", "intimacy_response", "behavior_response")
 # 单行输入但占满一行的字段
 FULL_FIELDS = {"identity"}
 
@@ -976,6 +978,11 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
     def love_sample_download():
         return RedirectResponse(url="/cards/sample.json", status_code=307)
 
+    @app.get("/cards/group-sample.json")
+    def card_group_sample():
+        return FileResponse(EXAMPLES_DIR / "soundsea_card_group_sample.json", media_type="application/json",
+                            filename="soundsea_card_group_sample.json")
+
     @app.get("/cards/new", response_class=HTMLResponse)
     def card_new():
         return render("card_form.html", active="cards", card=None,
@@ -1057,14 +1064,17 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
         if base:
             payload.update(base)
         for key, _ in PAGE_FIELDS:
-            payload[key] = str(form.get(key, "")).strip()
-        # 键值对编辑器（亲密/一般行为反应）：行数组拼回「键｜值」逐行文本
+            if key not in KV_FIELDS or key in form:
+                payload[key] = str(form.get(key, "")).strip()
         for field in KV_FIELDS:
             ks = [str(s).strip() for s in form.getlist(f"{field}__k")]
             vs = [str(s).strip() for s in form.getlist(f"{field}__v")]
             if ks or vs:
-                payload[field] = "\n".join(
-                    f"{k}｜{v}" for k, v in zip(ks, vs) if k or v)
+                pairs = [(k, v) for k, v in zip(ks, vs) if k or v]
+                previous = payload.get(field, "")
+                original_pairs = v3mod.parse_kv_lines(previous) or ([("", previous.strip())] if previous.strip() else [])
+                if pairs != original_pairs:
+                    payload[field] = "\n".join(f"{k}｜{v}" if k else v for k, v in pairs)
         cf_raw = str(form.get("custom_fields_json", "")).strip()
         if cf_raw:
             try:
@@ -1492,6 +1502,25 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
                             f"{card_id}.json",
                         ))
 
+    @app.get("/cards/{card_id}/export-group.json")
+    def export_card_group(card_id: str):
+        with closing(db()) as conn:
+            conn.execute("BEGIN")
+            card = cards.get_card(conn, card_id)
+            root = cards.get_card(conn, card["root_card_id"]) if card else None
+            if not root:
+                raise HTTPException(404, "主卡不存在")
+            try:
+                group = card_groups.export_group(conn, root)
+                data = json.dumps(group, ensure_ascii=False, indent=2).encode()
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+        if len(data) > card_groups.MAX_BYTES:
+            raise HTTPException(400, "此卡组超过单个 JSON 支持的 2 MiB")
+        return Response(data, media_type="application/json",
+                        headers=_attachment_headers(_card_export_filename(root, root["card_id"], "json", "卡组"),
+                                                    "soundsea_card_group.json"))
+
     @app.get("/cards/{card_id}/export.md")
     def export_md(card_id: str):
         card, entries, _ = _export_data(card_id)
@@ -1554,6 +1583,14 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
             raw = json.loads(raw_json_bytes.decode("utf-8-sig"))
         except Exception:
             raise HTTPException(400, "文件不是合法的 JSON，可能被截断或编码不是 UTF-8")
+        if isinstance(raw, dict) and raw.get("spec") == card_groups.SPEC:
+            try:
+                group = card_groups.parse(raw)
+                digest = card_groups.signature(group)
+            except (ValueError, RecursionError) as exc:
+                raise HTTPException(400, str(exc) or "卡组格式不符") from None
+            return {"kind": "group", "group": group, "digest": digest,
+                    "summary": {"name": group["main"]["payload"]["name"], "kind": "角色卡组"}}
         kind = _detect_kind(raw, kind)
         try:
             if kind == "v3":
@@ -1624,6 +1661,7 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
     @app.post("/import/card", response_class=HTMLResponse)
     async def import_card_preview(request: Request, file: list[UploadFile], kind: str = Form("v3")):
         rows, valid = [], []
+        available = None
         if len(file) > 100:
             return _back_with_toast(request, "每次最多导入 100 张卡")
         token = secrets.token_hex(16)
@@ -1631,29 +1669,45 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
             for upload in file:
                 name = upload.filename or "文件"
                 try:
-                    content = await upload.read(2 * 1024**2 + 1)
-                    if len(content) > 2 * 1024**2:
-                        raise HTTPException(400, "单卡超过 2 MiB")
+                    content = await upload.read(card_groups.MAX_BYTES + 1)
+                    if len(content) > card_groups.MAX_BYTES:
+                        raise HTTPException(400, "单个 JSON 超过 2 MiB")
                     parsed = _import_preview_conn(content, kind)
                 except HTTPException as exc:
                     if len(file) == 1:
                         return _back_with_toast(request, f"「{name}」导入失败：{exc.detail}")
                     rows.append({"filename": name, "error": exc.detail})
                     continue
-                candidate = {"payload": parsed["payload"], "kind": parsed["kind"],
-                             "digest": stage_original(token, content)}
-                outcome, _ = card_import_status(conn, candidate)
-                rows.append({"filename": name, "outcome": outcome, **parsed["summary"]})
+                if parsed["kind"] == "group":
+                    candidate = {"group": parsed["group"], "kind": "group", "digest": parsed["digest"]}
+                    if available is None:
+                        available = card_groups.roots(conn)
+                    existing = check_idempotent(conn, f"card-group:{candidate['digest']}")
+                    matches = card_groups.matching_roots(parsed["summary"]["name"], available)
+                    outcome = "已导入，跳过" if existing else ""
+                    group_fields = {"is_group": True, "matches": matches, "group": parsed["group"],
+                                    "existing": existing, "index": len(valid)}
+                else:
+                    candidate = {"payload": parsed["payload"], "kind": parsed["kind"],
+                                 "digest": stage_original(token, content)}
+                    outcome, _ = card_import_status(conn, candidate)
+                    group_fields = {}
+                rows.append({"filename": name, "outcome": outcome, **parsed["summary"], **group_fields})
                 valid.append(candidate)
             if valid:
                 record_idempotent(conn, f"card-preview:{token}", {"batch": valid})
-        if len(file) > 1:
-            return render("import_batch.html", active="cards", rows=rows, count=len(valid), token=token)
+        if len(file) > 1 or available is not None:
+            return render("import_batch.html", active="cards", rows=rows, count=len(valid), token=token,
+                          group_targets=available or [])
         return render("import_card_preview.html", active="cards", payload=parsed["payload"],
                       summary=parsed["summary"], token=token, filename=name, outcome=outcome)
 
     @app.post("/import/card/confirm")
-    def import_card_confirm(token: str = Form(...)):
+    async def import_card_confirm(request: Request, token: str = Form(...)):
+        form = await request.form()
+        return await run_in_threadpool(_confirm_card_import, token, form)
+
+    def _confirm_card_import(token, form):
         key = f"card-import:{token}"
         with closing(db()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -1664,7 +1718,41 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
                     raise HTTPException(400, "确认令牌无效，请重新预览")
                 ids = []
                 created = 0
-                for entry in preview["batch"]:
+                outcomes = []
+                has_groups = False
+                for index, entry in enumerate(preview["batch"]):
+                    if entry["kind"] == "group":
+                        has_groups = True
+                        name = entry["group"]["main"]["payload"]["name"]
+                        group_key = f"card-group:{entry['digest']}"
+                        saved = check_idempotent(conn, group_key)
+                        action = form.get(f"group_choice_{index}")
+                        if saved:
+                            ids.append(saved["card_id"])
+                            outcomes.append({"name": name, "message": "已导入，跳过", "card_id": saved["card_id"]})
+                            continue
+                        if action == "skip":
+                            outcomes.append({"name": name, "message": "已跳过"})
+                            continue
+                        if not (action == "new" or isinstance(action, str) and action.startswith("attach:") and action[7:]):
+                            outcomes.append({"name": name, "error": "请重新预览并选择导入方式"})
+                            continue
+                        conn.execute("SAVEPOINT import_card_group")
+                        try:
+                            saved = card_groups.import_group(conn, entry["group"], action[7:] if action != "new" else None)
+                            record_idempotent(conn, group_key, saved, commit=False)
+                        except (ValueError, sqlite3.IntegrityError) as exc:
+                            conn.execute("ROLLBACK TO import_card_group")
+                            message = str(exc) if isinstance(exc, ValueError) else "卡组保存冲突，请重新预览"
+                            outcomes.append({"name": name, "error": message})
+                        else:
+                            ids.append(saved["card_id"])
+                            created += saved["count"]
+                            message = f"新增 {saved['count']} 张，已保存为草稿" if saved["count"] else "已有相同内容，跳过"
+                            outcomes.append({"name": name, "message": message, "card_id": saved["card_id"]})
+                        finally:
+                            conn.execute("RELEASE import_card_group")
+                        continue
                     _, existing = card_import_status(conn, entry)
                     if existing:
                         ids.append(existing)
@@ -1679,8 +1767,19 @@ def create_app(settings: Settings, *, private: bool = False, replica_status=None
                                  (card_id, rel, digest, cards.utcnow()))
                     ids.append(card_id)
                     created += 1
-                result = {"card_id": ids[0], "count": created, "total": len(ids)}
+                result = {"card_id": ids[0] if ids else "", "count": created, "total": len(ids)}
+                if has_groups:
+                    result["groups"] = outcomes
                 record_idempotent(conn, key, result, commit=False)
+        if "groups" in result and (result["total"] != 1 or any(row.get("error") for row in result["groups"])):
+            page = render("import_group_result.html", active="cards", results=result["groups"], count=result["count"])
+            if not result["total"] and any(row.get("error") for row in result["groups"]):
+                page.status_code = 409
+            return page
+        if "groups" in result:
+            outcome = next((row["message"] for row in result["groups"] if row.get("card_id")), "")
+            suffix = "?" + urlencode({"toast": outcome, "toast_kind": "ok"}) if outcome else ""
+            return RedirectResponse(f"/cards/{result['card_id']}{suffix}", status_code=303)
         if result.get("total", 1) > 1:
             query = urlencode({"toast": f"新增 {result['count']} 张，跳过 {result['total'] - result['count']} 张",
                                "toast_kind": "ok"})

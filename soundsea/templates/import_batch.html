@@ -3,19 +3,51 @@
 {% block content %}
 <section class="panel batch-preview">
   <div class="panel-head">
-    <h1 class="panel-title">批量导入 · {{ count }} / {{ rows|length }} 张可用</h1>
-    <form action="/import/card/confirm" method="post" class="btn-row">
-      <input type="hidden" name="token" value="{{ token }}">
+    <h1 class="panel-title">导入预览 · {{ count }} / {{ rows|length }} 份可用</h1>
+    <div class="btn-row">
       <a class="btn btn-secondary" href="/cards">取消</a>
-      {% if count %}<button class="btn btn-primary">确认导入 {{ count }} 张</button>{% endif %}
-    </form>
+      {% if count %}<button type="submit" form="confirm-import" class="btn btn-primary">确认导入</button>{% endif %}
+    </div>
   </div>
-  <p class="panel-sub">新增文件将创建卡片。重复文件、同 ID 冲突和解析失败会跳过。</p>
-  {% for row in rows %}
-  <div class="batch-row"><span>{{ row.filename }}</span>
-    {% if row.error %}<strong class="batch-error">{{ row.error }}</strong>
-    {% else %}<strong>{{ row.name or '未命名' }}</strong><span class="tag">{{ row.kind }}</span><span>{{ row.outcome }}</span>{% endif %}
-  </div>
-  {% endfor %}
+  <form id="confirm-import" action="/import/card/confirm" method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% for row in rows %}
+    <div class="batch-row"><span>{{ row.filename }}</span>
+      {% if row.error %}<strong class="batch-error">{{ row.error }}</strong>
+      {% else %}<strong>{{ row.name or '未命名' }}</strong><span class="tag">{{ row.kind }}</span><span>{{ row.outcome }}</span>{% endif %}
+    </div>
+    {% if row.is_group %}
+    <div class="form-grid">
+      <p class="panel-sub">主卡 {{ row.name }}{% for version in row.group.versions %} · {{ version.name }}（{{ version.payload.name }}）{% endfor %}</p>
+      {% if row.existing %}
+      <a href="/cards/{{ row.existing.card_id }}">打开已有主卡</a>
+      {% else %}
+      <label class="field">导入方式
+        <select name="group_choice_{{ row.index }}">
+          <option value="new">新建主卡</option>
+          {% if row.matches %}
+          <optgroup label="同名候选">
+            {% for item in row.matches %}
+            <option value="attach:{{ item.card_id }}">挂到现有主卡 · {{ item.name }}{% if item.nickname %}（{{ item.nickname }}）{% endif %}{% if item.group_name %} · {{ item.group_name }}{% endif %}{% if item.is_private %} · 私密{% endif %} · {{ item.card_id[-8:] }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+          {% set matched_ids = row.matches|map(attribute='card_id')|list %}
+          {% if group_targets|length > row.matches|length %}
+          <optgroup label="其他主卡">
+            {% for item in group_targets if item.card_id not in matched_ids %}
+            <option value="attach:{{ item.card_id }}">挂到现有主卡 · {{ item.name }}{% if item.nickname %}（{{ item.nickname }}）{% endif %}{% if item.group_name %} · {{ item.group_name }}{% endif %}{% if item.is_private %} · 私密{% endif %} · {{ item.card_id[-8:] }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+          <option value="skip"{% if row.matches %} selected{% endif %}>跳过</option>
+        </select>
+      </label>
+      <p class="panel-sub span-2">挂接会保留现有主卡。来稿主卡内容有差异时，会另存为「完整卡」版本。同名版本内容冲突时，这一组会跳过并提示冲突。</p>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% endfor %}
+  </form>
 </section>
 {% endblock %}

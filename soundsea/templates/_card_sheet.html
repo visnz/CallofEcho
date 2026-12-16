@@ -168,7 +168,7 @@
       {% set fallback_pairs = [("", p.get(key))] if pairs is none and p.get(key) else [("", "")] %}
       <div class="field sheet-field kv-field" id="f-{{ key }}" data-field="{{ key }}" data-kv="{{ key }}">
         <span class="field-label">{{ label }}
-          <span class="hint">{{ '与好感度挂钩的互动' if key == 'intimacy_response' else '与好感度无关的习惯反应' }}，情境→反应</span>
+          <span class="hint">{{ {'friendship_response': '好友互动', 'intimacy_response': '双方明确好感后的互动'}.get(key, '日常习惯反应') }} · 行为｜角色反应</span>
           {% if is_sample %}
           <button type="button" class="eye" data-hide-field="{{ key }}" title="隐藏这个字段" aria-label="隐藏{{ label }}">
             <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
@@ -204,7 +204,7 @@
             <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>加一行
           </button>
           {% if pairs is none and p.get(key) %}
-          <p class="form-note">原内容不是「情境｜反应」逐行格式，已按一行原文放进第一条反应里，保存后会改写成这个格式。</p>
+          <p class="form-note">旧卡文字保留在第一条。可直接编辑，或补上行为名称排成逐行格式。</p>
           {% endif %}
         </div>
       </div>
